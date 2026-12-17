@@ -1,4 +1,12 @@
-Phase 2 maintenance guide
+Phase 3 maintenance guide
+
+Phase 3 starting point
+- Restrict work on AI_Branch_phase3 to files under phase 3/. The preprocessing, embedding, clustering, and visualization sections below describe the inherited Phase 2 code.
+- obsidians/phase3_reportSummary.md defines the two prediction questions. The current CLI only implements preparation, embedding, and clustering. It has no supervised model or revenue aggregation step.
+- The local Phase 3 source CSVs and Parquet caches are present. The cached merge and working set contain 12,346,208 rows. The training set contains 10,266,752 rows. The working and training footers show a 2026-06 validation start, and both preembedding tables have the 19 ordered columns selected by requirements/preembedding_rules.json.
+- For pickup wait, use request_to_pickup_minutes as a label and align it with the feature rows before filtering. The offset is signed and nullable. Check missing and negative durations explicitly. Split evaluation by request time, and ensure the training pickups were already observed at the cutoff. The inherited split is based on pickup month.
+- Check the availability of each candidate wait feature at booking. A realized pickup zone can differ from the requested zone. The previous completed interval counts require a live or as-of replay feed. Fit scales and zone shares using only data available to each training split. Exclude realized outcomes and aggregate conversion flags from predictors.
+- Before building the revenue label, settle which monetary fields, zone, event time, and sampling basis define a zone-hour. merged.parquet retains the raw timestamps and _sample_weight. working.parquet retains numeric payments but omits the absolute timestamps and _sample_weight. Join or batch the two by their shared row order if using both. Forecast features must use observations available at the start of the target hour, with validation ordered by forecast time.
 
 Git
 - Never create a Git commit in this project. Leave changes uncommitted for the user. but in a branch of that startes with AI like AI_ph3, in that commit every stable change that are end of process of a prompt so in that branch we have commit for each prompt.
