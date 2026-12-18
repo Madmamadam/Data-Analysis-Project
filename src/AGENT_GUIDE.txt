@@ -1,5 +1,9 @@
 Phase 3 maintenance guide
 
+Approval for major changes
+- Before making a major code change, share the plan and list the proposed changes in chat. Wait for the user's explicit approval, then implement the approved changes.
+- If a major or critical change becomes necessary during a task, describe the proposed change in chat and wait for the user's approval before changing that part of the project.
+
 Phase 3 starting point
 - Restrict work on AI_Branch_phase3 to the Phase 3 files under src/.
 - obsidians/phase3_reportSummary.md defines the two prediction questions. The available pipeline stages cover preparation, embedding, and clustering.
