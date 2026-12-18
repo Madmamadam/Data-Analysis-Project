@@ -1,8 +1,8 @@
 Phase 3 maintenance guide
 
 Phase 3 starting point
-- Restrict work on AI_Branch_phase3 to files under phase 3/. The preprocessing, embedding, clustering, and visualization sections below describe the inherited Phase 2 code.
-- obsidians/phase3_reportSummary.md defines the two prediction questions. The current CLI only implements preparation, embedding, and clustering. It has no supervised model or revenue aggregation step.
+- Restrict work on AI_Branch_phase3 to the Phase 3 files under src/.
+- obsidians/phase3_reportSummary.md defines the two prediction questions. The available pipeline stages cover preparation, embedding, and clustering.
 - The local Phase 3 source CSVs and Parquet caches are present. The cached merge and working set contain 12,346,208 rows. The training set contains 10,266,752 rows. The working and training footers show a 2026-06 validation start, and both preembedding tables have the 19 ordered columns selected by requirements/preembedding_rules.json.
 - For pickup wait, use request_to_pickup_minutes as a label and align it with the feature rows before filtering. The offset is signed and nullable. Check missing and negative durations explicitly. Split evaluation by request time, and ensure the training pickups were already observed at the cutoff. The inherited split is based on pickup month.
 - Check the availability of each candidate wait feature at booking. A realized pickup zone can differ from the requested zone. The previous completed interval counts require a live or as-of replay feed. Fit scales and zone shares using only data available to each training split. Exclude realized outcomes and aggregate conversion flags from predictors.
@@ -12,7 +12,7 @@ Git
 - Never create a Git commit in this project. Leave changes uncommitted for the user. but in a branch of that startes with AI like AI_ph3, in that commit every stable change that are end of process of a prompt so in that branch we have commit for each prompt.
 
 Entry point and portability
-- Run code/main.py with Python 3.12 and the versions in code/requirements/requirements.txt.
+- Run code/main.py without arguments with Python 3.12 and the versions in code/requirements/requirements.txt.
 - Use console.print_status for progress messages in the Python scripts. It prefixes each call with the system's local time [HH:MM:SS] and forwards print options such as flush=True. console.py uses the Python standard library and moves with code.
 - code/config.py resolves paths from its own location. Keep the raw-data folder and requirements under code when moving it.
 - code/requirements/taxi_zone_lookup.csv is the official NYC TLC lookup with added coordinates and an is_airport flag. The OD plots read LocationID and Borough from it. config.TAXI_ZONE_LOOKUP resolves its path.
@@ -20,7 +20,7 @@ Entry point and portability
 - The notebook and testRAM.py are separate from the main pipeline. testRAM.py loads the inputs into memory and waits for input.
 
 Pipeline contracts
-- main.py calls merge_part.merge_csvs, standardize_part.standardize_parquet, feature_engineering_step.add_features, and embedding_step.main in that order. The --cluster flag continues to clustring_step.run_clustering with a pretrained encoder.
+- main.py calls merge_part.merge_csvs, standardize_part.standardize_parquet, feature_engineering_step.add_features, and embedding_step.prepare_preembedding in that order.
 - The merge uses the 2025 column order first, appends any additional columns, and writes all source fields as strings. Row order is 2024, 2025, 2026.
 - The merged Parquet footer key tlc_rows_from_2024 holds the number of leading 2024 rows. Standardization uses it to fill cbd_congestion_fee with -1 for those rows. When the key is absent, standardization defaults to zero 2024 rows.
 - The standardized output omits dispatching_base_num, originating_base_num, _sample_source_month, _sample_source_row, and _sample_weight. The raw merge keeps the original fields.
@@ -42,11 +42,11 @@ Preembedding
 - temp_file/preembedding.parquet follows working.parquet row order. temp_file/preembedding_training.parquet follows training.parquet row order. Both contain the same ordered, non-null float32 features. The tlc_preembedding_scalers footer stores the mean, scale, and usable training count per scaled column. The footers also store the cutoff, input signatures, and a hash of the rules. REUSE_PREEMBEDDING is True by default.
 
 Embedding
-- main.py --embed runs both parts of embedding_step.main. Without the flag, main.py prepares inputs. Run embedding_step.py directly with matching working, training, and merged Parquets to reuse completed preprocessing. Training defaults to CPU with the PyTorch version in requirements/clustering_encoder_requirements.txt. The optional CUDA path uses requirements/embedding_cuda_requirements.txt.
+- Run code/embedding_step.py after preprocessing to train the encoder from matching working, training, and merged Parquets. Training defaults to CPU with the PyTorch version in requirements/clustering_encoder_requirements.txt. The optional CUDA path uses requirements/embedding_cuda_requirements.txt.
 - The single encoder and decoder default to d, 32, 16, 6, 16, 32, d. Derive d from the ordered Parquet columns. The current rules produce d=19. Hidden layers use LeakyReLU, and the embedding and reconstruction layers are linear. Autoencoder training uses Huber delta=1 across all columns, mini-batches, and Adam. FP16 autocast and gradient scaling apply on CUDA when enabled. EmbeddingSettings controls the layer widths, batches, learning rate, patience, and time limit. The standalone CLI accepts --time-limit in seconds.
 - Fit only on preembedding_training.parquet. Use raw pickup timestamps in matching full row order and tlc_validation_start_month to select a bounded sample across the holdout. The sample takes every k-th holdout row, with k sized to the validation row budget. Restore the checkpoint with the lowest validation Huber loss. The time limit is checked between mini-batches and covers training and validation checkpoints.
 - temp_file/embedding contains encoder.pt, embeddings.parquet, and embeddings_training.parquet. The two Parquets preserve their respective source row order and contain only finite float32 embedding columns. Both record tlc_embedding_run with ordered input names, settings, and metrics. The SHA-256 of the exported model ties the files together for reuse. A change in inputs or settings triggers retraining.
-- encoder.pt is a TorchScript module. Load its embedding.json extra file for the input order and architecture. For joint training, instantiate Autoencoder from autoencoder_part.py with matching widths and load the module's state_dict into its encoder. main.py --embed --cluster passes the saved vectors directly to the clustering step.
+- encoder.pt is a TorchScript module. Load its embedding.json extra file for the input order and architecture. For joint training, instantiate Autoencoder from autoencoder_part.py with matching widths and load the module's state_dict into its encoder. Use clustring_step.py --embeddings with the two saved embedding Parquets to cluster their vectors.
 - The current saved run used PyTorch 2.8.0+cpu and trained in 56.7 seconds over eight epochs on 10,266,752 training trips. Epoch eight had the lowest Huber loss of 0.066445 on 32,492 validation trips. The full output has 12,346,208 six-dimensional rows.
 
 Clustering

@@ -13,11 +13,13 @@ The Phase 3 code prepares trip records and can train an autoencoder and cluster 
 
 ## Run preprocessing
 
-From `phase 3`, use Python 3.12.
+From `src`, use Python 3.12.
 
 ```powershell
 python -m pip install -r .\code\requirements\requirements.txt
 python .\code\main.py
 ```
+
+Run `code/embedding_step.py` to train the encoder and `code/clustring_step.py` to cluster trips.
 
 To move the pipeline, copy `code` with its `requirements` and `raw_data` or `raw_datas` subfolders. `code/config.py` lists the three required CSV filenames. Outputs go to `code/temp_file`. See [the agent guide](AGENT_GUIDE.txt) for data and evaluation constraints.
