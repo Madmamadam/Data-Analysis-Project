@@ -2,10 +2,10 @@
 
 import argparse
 import json
-from datetime import date
 from pathlib import Path
 
 import numpy as np
+import pandas as pd
 import pyarrow as pa
 import pyarrow.parquet as pq
 from matplotlib import colormaps
@@ -18,8 +18,9 @@ import config
 import io_part
 from clustring_step import Encoder, _embedding_batches, load_encoder
 from console import print_status
-from feature_engineering_step import VALIDATION_START_METADATA, _before_validation, _paired_batches
-from standardize_part import PICKUP_TIMESTAMP, raw_timestamps
+from feature_engineering_step import LEGACY_VALIDATION_START_METADATA, _paired_batches
+from merge_part import MERGED_ALL_INPUT_METADATA, VALIDATION_START_METADATA
+from standardize_part import DROPOFF_TIMESTAMP, PICKUP_TIMESTAMP, raw_timestamps
 
 DEFAULT_TRAINING = config.EMBEDDING_OUTPUT_DIR / "embeddings_training.parquet"
 DEFAULT_OUTPUT = config.CODE_DIR / "output" / "training_clusters_pca.png"
@@ -27,32 +28,32 @@ DEFAULT_MAX_POINTS = 100_000
 
 
 def _training_labels(
-    assignments: pq.ParquetFile, merged: pq.ParquetFile, training_rows: int, cutoff: date,
+    assignments: pq.ParquetFile, merged: pq.ParquetFile, training_rows: int, cutoff: pd.Timestamp, timestamp: str,
 ) -> np.ndarray:
-    if assignments.metadata.num_rows != merged.metadata.num_rows or PICKUP_TIMESTAMP not in merged.schema_arrow.names:
-        raise ValueError("Use the raw merge that matches the full clustering rows and contains pickup timestamps.")
+    if assignments.metadata.num_rows != merged.metadata.num_rows or timestamp not in merged.schema_arrow.names:
+        raise ValueError(f"Use the raw merge that matches the full clustering rows and contains {timestamp}.")
     for name in ("row_index", "cluster"):
         if name not in assignments.schema_arrow.names or not pa.types.is_integer(assignments.schema_arrow.field(name).type):
             raise ValueError(f"Cluster assignments must have an integer {name!r} column.")
 
     labels = np.empty(training_rows, dtype=np.int64)
     row_start = training_start = 0
-    for batch, raw in _paired_batches(assignments, merged, ["row_index", "cluster"], [PICKUP_TIMESTAMP]):
+    for batch, raw in _paired_batches(assignments, merged, ["row_index", "cluster"], [timestamp]):
         row_end = row_start + batch.num_rows
         indices, clusters = batch.column("row_index"), batch.column("cluster")
         if indices.null_count or not np.array_equal(indices.to_numpy(), np.arange(row_start, row_end)):
             raise ValueError("Cluster assignments must follow the full dataset's zero-based row order.")
         if clusters.null_count or np.any(clusters.to_numpy() < 0):
             raise ValueError("Cluster labels must be nonnegative integers without nulls.")
-        mask = _before_validation(raw_timestamps(raw, PICKUP_TIMESTAMP), cutoff.year * 12 + cutoff.month)
+        mask = pa.array(raw_timestamps(raw, timestamp).lt(cutoff))
         selected = clusters.filter(mask).to_numpy()
         training_end = training_start + len(selected)
         if training_end > training_rows:
-            raise ValueError("The raw pickup cutoff selects more rows than the training Parquet contains.")
+            raise ValueError("The raw timestamp cutoff selects more rows than the training Parquet contains.")
         labels[training_start:training_end] = selected
         row_start, training_start = row_end, training_end
     if training_start != training_rows:
-        raise ValueError("The raw pickup cutoff does not select the number of rows in the training Parquet.")
+        raise ValueError("The raw timestamp cutoff does not select the number of rows in the training Parquet.")
     return labels
 
 
@@ -110,7 +111,7 @@ def _matches_signature(actual: bytes, recorded: bytes | None) -> bool:
 def plot_training_clusters(
     assignments_path: Path,
     training_path: Path = DEFAULT_TRAINING,
-    merged_path: Path = config.MERGED_PARQUET,
+    merged_path: Path | None = None,
     *,
     encoder_path: Path | None = None,
     max_points: int = DEFAULT_MAX_POINTS,
@@ -119,6 +120,11 @@ def plot_training_clusters(
     """Fit PCA on all training embeddings and save a scatter plot of their cluster labels."""
     if max_points < 0:
         raise ValueError("The point limit must be nonnegative. Use zero to plot every row.")
+    if merged_path is None:
+        metadata = io_part.cached_parquet_metadata(training_path) or {}
+        merged_path = config.MERGED_PARQUET
+        if LEGACY_VALIDATION_START_METADATA in metadata and config.LEGACY_MERGED_PARQUET.is_file():
+            merged_path = config.LEGACY_MERGED_PARQUET
     inputs = [assignments_path, training_path, merged_path]
     if encoder_path is not None:
         inputs.append(encoder_path)
@@ -145,15 +151,22 @@ def plot_training_clusters(
 
         training_metadata = training.metadata.metadata or {}
         cutoff = training_metadata.get(VALIDATION_START_METADATA)
+        timestamp = DROPOFF_TIMESTAMP
         if cutoff is None:
-            raise ValueError("The training Parquet must record its pickup-month cutoff.")
+            cutoff = training_metadata.get(LEGACY_VALIDATION_START_METADATA)
+            timestamp = PICKUP_TIMESTAMP
+        if cutoff is None:
+            raise ValueError("The training Parquet must record its chronological cutoff.")
         provenance = json.loads(training_metadata.get(b"tlc_embedding_inputs", b"{}"))
-        if "merged" in provenance and not _matches_signature(signatures[merged_path], provenance["merged"].encode("ascii")):
+        recorded_merge = training_metadata.get(MERGED_ALL_INPUT_METADATA)
+        if "merged" in provenance:
+            recorded_merge = provenance["merged"].encode("ascii")
+        if recorded_merge is not None and not _matches_signature(signatures[merged_path], recorded_merge):
             raise ValueError("Use the same raw merge that was used for the embedding run.")
 
         rows = training.metadata.num_rows
         print_status(f"Matching saved cluster labels to {rows:,} training rows", flush=True)
-        labels = _training_labels(assignments, merged, rows, date.fromisoformat(cutoff.decode("ascii") + "-01"))
+        labels = _training_labels(assignments, merged, rows, pd.Timestamp(cutoff.decode("ascii")), timestamp)
         encoder = load_encoder(encoder_path) if uses_encoder else None
         vectors = _training_vectors(training, encoder)
         print_status(f"Fitting two-dimensional PCA on {rows:,} training embeddings", flush=True)
@@ -174,7 +187,7 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--assignments", type=Path, help="Clustering assignments Parquet (default: latest completed run)")
     parser.add_argument("--training", type=Path, help="Training Parquet used by that clustering run")
-    parser.add_argument("--merged", type=Path, default=config.MERGED_PARQUET, help="Raw merge used to select training rows")
+    parser.add_argument("--merged", type=Path, help="Raw merge used to select training rows")
     parser.add_argument("--encoder", type=Path, help="TorchScript encoder used by a preembedding clustering run")
     parser.add_argument("--max-points", type=int, default=DEFAULT_MAX_POINTS, help="Maximum plotted points (0 for all)")
     parser.add_argument("--output", type=Path, default=DEFAULT_OUTPUT, help="Destination PNG path")

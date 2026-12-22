@@ -1,11 +1,12 @@
 from dataclasses import dataclass
+from datetime import date
 from pathlib import Path
 
 # Reuse valid outputs. Rebuilding an upstream step invalidates downstream reuse.
 support_reuse = True  # Set to False to rebuild all steps from the raw CSV files.
 REUSE_MERGED_PARQUET = True and support_reuse  # Set to False to rebuild the merge from the CSV files.
-REUSE_STANDARDIZED_PARQUET = True and support_reuse  # Set to False to standardize the merge again.
-REUSE_FEATURE_ENGINEERING = False and support_reuse   # Set to False to rebuild the features and interval table.
+REUSE_STANDARDIZED_PARQUET = False and support_reuse  # Set to False to standardize the merge again.
+REUSE_FEATURE_ENGINEERING = False and support_reuse  # Set to False to rebuild features and the interval table.
 REUSE_PREEMBEDDING = True and support_reuse  # Reuse scaled files when the inputs and rules match.
 REUSE_EMBEDDING = True and support_reuse  # Reuse the encoder and embeddings for matching inputs and settings.
 CHUNK_ROWS = 100_000
@@ -20,11 +21,20 @@ TEMP_DIR = CODE_DIR / "temp_file"
 # Official NYC TLC taxi-zone lookup bundled for portable OD analysis.
 TAXI_ZONE_LOOKUP = CODE_DIR / "requirements" / "taxi_zone_lookup.csv"
 PREEMBEDDING_RULES = CODE_DIR / "requirements" / "preembedding_rules.json"
-MERGED_PARQUET = TEMP_DIR / "merged.parquet"
-WORKING_PARQUET = TEMP_DIR / "working.parquet"
-TRAINING_PARQUET = TEMP_DIR / "training.parquet"
-PREEMBEDDING_PARQUET = TEMP_DIR / "preembedding.parquet"
-PREEMBEDDING_TRAINING_PARQUET = TEMP_DIR / "preembedding_training.parquet"
+VALIDATION_START = date(2026, 6, 1)
+TEST_START = date(2026, 8, 1)
+PARTITIONS = ("train", "validation", "test")
+SPLITS = ("all", *PARTITIONS)
+MERGED_PARQUETS = {split: TEMP_DIR / f"merged_{split}.parquet" for split in SPLITS}
+STANDARDIZED_PARQUETS = {split: TEMP_DIR / f"standardized_{split}.parquet" for split in SPLITS}
+WORKING_PARQUETS = {split: TEMP_DIR / f"working_{split}.parquet" for split in SPLITS}
+PREEMBEDDING_PARQUETS = {split: TEMP_DIR / f"preembedding_{split}.parquet" for split in SPLITS}
+LEGACY_MERGED_PARQUET = TEMP_DIR / "merged.parquet"
+MERGED_PARQUET = MERGED_PARQUETS["all"]
+PREEMBEDDING_PARQUET = PREEMBEDDING_PARQUETS["all"]
+PREEMBEDDING_TRAINING_PARQUET = PREEMBEDDING_PARQUETS["train"]
+TRIP_COUNTS_PARQUET = TEMP_DIR / "trip_counts_15min.parquet"
+ZONE_SHARES_CSV = TEMP_DIR / "zone_trip_shares.csv"
 EMBEDDING_OUTPUT_DIR = TEMP_DIR / "embedding"
 CLUSTER_ENCODER_PATH = CODE_DIR / "requirements" / "encoder.pt"
 CLUSTER_OUTPUT_DIR = TEMP_DIR / "clustering"

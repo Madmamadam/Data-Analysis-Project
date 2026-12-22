@@ -1,6 +1,7 @@
 """Prepare numerical inputs and train an autoencoder for trip embeddings."""
 
 import argparse
+from contextlib import ExitStack
 import json
 from dataclasses import asdict, dataclass, replace
 from hashlib import sha256
@@ -14,13 +15,13 @@ import pyarrow.parquet as pq
 import config
 import io_part
 from console import print_status
-from feature_engineering_step import VALIDATION_START_METADATA
+from merge_part import MERGED_ALL_INPUT_METADATA, SPLIT_METADATA, TEST_START_METADATA, VALIDATION_START_METADATA
 
 PASS_THROUGH = -1
 EXCLUDE = -2
 STANDARD_SCALE = 1
 MASKED_SCALE = 2
-PREEMBEDDING_VERSION = b"1"
+PREEMBEDDING_VERSION = b"2"
 SCALERS_METADATA = b"tlc_preembedding_scalers"
 
 
@@ -91,13 +92,14 @@ def _input_columns(rules: dict[str, _Rule]) -> list[str]:
     return list(dict.fromkeys([*rules, *masks]))
 
 
-def _select_rules(rules: dict[str, _Rule], working: pq.ParquetFile, training: pq.ParquetFile) -> dict[str, _Rule]:
-    available = set(working.schema_arrow.names) | set(training.schema_arrow.names)
+def _select_rules(rules: dict[str, _Rule], sources: dict[str, pq.ParquetFile]) -> dict[str, _Rule]:
+    available = {name for source in sources.values() for name in source.schema_arrow.names}
     selected = {name: rule for name, rule in rules.items() if name in available}
     if not selected:
         raise ValueError("No Parquet columns match the included preembedding rules.")
     columns = _input_columns(selected)
-    for role, schema in (("working", working.schema_arrow), ("training", training.schema_arrow)):
+    for role, source in sources.items():
+        schema = source.schema_arrow
         for name in columns:
             index = schema.get_field_index(name)
             if index < 0:
@@ -154,89 +156,93 @@ def _cache_matches(path: Path, expected: dict[bytes, bytes]) -> bool:
 
 
 def prepare_preembedding(
-    working_path: Path = config.WORKING_PARQUET,
-    training_path: Path | None = None,
+    input_paths: dict[str, Path],
+    output_paths: dict[str, Path],
     *,
-    rules_path: Path = config.PREEMBEDDING_RULES,
+    rules_path: Path,
     reuse_existing: bool = config.REUSE_PREEMBEDDING,
-) -> tuple[Path, Path]:
-    """Fit on the training subset and write full and training preembedding Parquets."""
-    if training_path is None:
-        training_path = working_path.with_name(config.TRAINING_PARQUET.name)
-    full_output = working_path.with_name(config.PREEMBEDDING_PARQUET.name)
-    training_output = working_path.with_name(config.PREEMBEDDING_TRAINING_PARQUET.name)
-    paths = (working_path, training_path, rules_path, full_output, training_output)
+) -> dict[str, Path]:
+    """Fit on train and transform each dataset with the same fitted scales."""
+    paths = (*input_paths.values(), *output_paths.values(), rules_path)
     if len({path.resolve() for path in paths}) != len(paths):
         raise ValueError("Choose distinct paths for the preembedding inputs and outputs.")
 
     rules_data = rules_path.read_bytes()
-    signatures = {path: io_part.file_signature(path) for path in (working_path, training_path)}
+    signatures = {split: io_part.file_signature(input_paths[split]) for split in config.SPLITS}
     cache_metadata = {
         b"tlc_preembedding": PREEMBEDDING_VERSION,
         b"tlc_preembedding_rules_sha256": sha256(rules_data).hexdigest().encode("ascii"),
-        b"tlc_preembedding_working_input": signatures[working_path],
-        b"tlc_preembedding_training_input": signatures[training_path],
+        b"tlc_preembedding_working_input": signatures["all"],
+        b"tlc_preembedding_training_input": signatures["train"],
+        b"tlc_preembedding_validation_input": signatures["validation"],
+        b"tlc_preembedding_test_input": signatures["test"],
     }
-    full_metadata = {**cache_metadata, b"tlc_preembedding_split": b"full"}
-    training_metadata = {**cache_metadata, b"tlc_preembedding_split": b"training"}
-    if (
-        reuse_existing
-        and _cache_matches(full_output, full_metadata)
-        and _cache_matches(training_output, training_metadata)
-    ):
-        print_status(f"Reusing preembedding data: {full_output} and {training_output}")
-        return full_output, training_output
+    metadata = {split: {**cache_metadata, SPLIT_METADATA: split.encode("ascii")} for split in config.SPLITS}
+    if reuse_existing and all(_cache_matches(output_paths[split], values) for split, values in metadata.items()):
+        print_status(f"Reusing preembedding datasets in {output_paths['all'].parent}")
+        return output_paths
 
-    with pq.ParquetFile(working_path) as working, pq.ParquetFile(training_path) as training:
-        rules = _select_rules(_load_rules(rules_data), working, training)
-        cutoff = (working.metadata.metadata or {}).get(VALIDATION_START_METADATA)
-        if cutoff != (training.metadata.metadata or {}).get(VALIDATION_START_METADATA):
-            raise ValueError("Working and training Parquets must have the same validation cutoff.")
+    with ExitStack() as stack:
+        sources = {split: stack.enter_context(pq.ParquetFile(input_paths[split])) for split in config.SPLITS}
+        rules = _select_rules(_load_rules(rules_data), sources)
+        all_metadata = sources["all"].metadata.metadata or {}
+        keys = (
+            VALIDATION_START_METADATA, TEST_START_METADATA, MERGED_ALL_INPUT_METADATA,
+            b"tlc_feature_training_input", b"tlc_feature_zone_lookup",
+        )
+        shared = {key: all_metadata.get(key) for key in keys}
+        if None in shared.values():
+            raise ValueError("The feature files must record their split dates and input versions.")
+        for split, source in sources.items():
+            footer = source.metadata.metadata or {}
+            expected = {**shared, SPLIT_METADATA: split.encode("ascii")}
+            if any(footer.get(key) != value for key, value in expected.items()):
+                raise ValueError(f"The {split} feature file must match the full feature file and split dates.")
 
+        training = sources["train"]
         print_status(f"Fitting preembedding scales on {training.metadata.num_rows:,} training rows", flush=True)
         scalers = _fit_scalers(training, rules)
         parameters = {name: asdict(scaler) for name, scaler in scalers.items()}
-        fitted_metadata = {SCALERS_METADATA: json.dumps(parameters, allow_nan=False).encode("utf-8")}
-        if cutoff is not None:
-            fitted_metadata[VALIDATION_START_METADATA] = cutoff
+        fitted_metadata = {
+            SCALERS_METADATA: json.dumps(parameters, allow_nan=False).encode("utf-8"),
+            **shared,
+        }
         schema = pa.schema([pa.field(name, pa.float32(), nullable=False) for name in rules])
-        full_schema = schema.with_metadata({**full_metadata, **fitted_metadata})
-        training_schema = schema.with_metadata({**training_metadata, **fitted_metadata})
-        with (
-            io_part.write_parquet(full_output, full_schema) as full_writer,
-            io_part.write_parquet(training_output, training_schema) as training_writer,
-        ):
-            _write_transformed(training, training_writer, training_schema, rules, scalers)
-            _write_transformed(working, full_writer, full_schema, rules, scalers)
-            if any(io_part.file_signature(path) != signature for path, signature in signatures.items()):
+        with ExitStack() as outputs:
+            for split, source in sources.items():
+                split_schema = schema.with_metadata({**metadata[split], **fitted_metadata})
+                writer = outputs.enter_context(io_part.write_parquet(output_paths[split], split_schema))
+                _write_transformed(source, writer, split_schema, rules, scalers)
+            if any(io_part.file_signature(input_paths[split]) != signature for split, signature in signatures.items()):
                 raise RuntimeError("A preembedding input changed during processing. Run the pipeline again.")
             if rules_path.read_bytes() != rules_data:
                 raise RuntimeError("The preembedding rules changed during processing. Run the pipeline again.")
 
-        print_status(f"Saved {working.metadata.num_rows:,} rows with {len(rules)} preembedding features to {full_output}")
-        print_status(f"Saved {training.metadata.num_rows:,} preembedding training rows to {training_output}")
-    return full_output, training_output
+        for split, source in sources.items():
+            print_status(f"Saved {source.metadata.num_rows:,} {split} rows to {output_paths[split]}")
+    return output_paths
 
 
 def main(
-    working_path: Path = config.WORKING_PARQUET,
-    training_path: Path | None = None,
     *,
-    rules_path: Path = config.PREEMBEDDING_RULES,
-    reuse_existing: bool = config.REUSE_PREEMBEDDING,
-    merged_path: Path | None = None,
     preembedding_only: bool = False,
     settings: config.EmbeddingSettings = config.EMBEDDING,
-) -> tuple[Path, Path]:
-    """Prepare both Parquets and optionally return their trained embeddings."""
-    full, training = prepare_preembedding(working_path, training_path, rules_path=rules_path, reuse_existing=reuse_existing)
+) -> dict[str, Path] | tuple[Path, Path]:
+    """Prepare all four Parquets and optionally train the standalone encoder."""
+    prepared = prepare_preembedding(
+        config.WORKING_PARQUETS, config.PREEMBEDDING_PARQUETS,
+        rules_path=config.PREEMBEDDING_RULES,
+    )
     if preembedding_only:
-        return full, training
+        return prepared
 
     from autoencoder_part import train_and_embed
 
-    merged_path = merged_path or working_path.with_name(config.MERGED_PARQUET.name)
-    return train_and_embed(full, training, merged_path, settings=settings)
+    return train_and_embed(
+        prepared["all"], prepared["train"], config.MERGED_PARQUETS["all"],
+        validation_path=prepared["validation"], settings=settings,
+    )
+
 
 
 if __name__ == "__main__":

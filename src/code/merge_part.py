@@ -1,14 +1,24 @@
 # Version 2.0
+from contextlib import ExitStack
+from datetime import date
 from pathlib import Path
+from shutil import copyfile
 
+import pandas as pd
 import pyarrow as pa
+import pyarrow.parquet as pq
 
 import config
 import io_part
 from console import print_status
+from standardize_part import DROPOFF_TIMESTAMP, raw_timestamps
 
 INPUT_METADATA_PREFIX = b"tlc_merge_input:"
 INPUT_ORDER_METADATA = b"tlc_merge_input_order"
+VALIDATION_START_METADATA = b"tlc_validation_start_date"
+TEST_START_METADATA = b"tlc_test_start_date"
+SPLIT_METADATA = b"tlc_dropoff_split"
+MERGED_ALL_INPUT_METADATA = b"tlc_split_merged_all_input"
 
 
 def _input_key(name: str) -> bytes:
@@ -34,7 +44,9 @@ def _inputs_match(
     return True
 
 
-def merge_csvs(raw_dir: Path, merged_path: Path, reuse_existing: bool) -> Path:
+def merge_csvs(
+    raw_dir: Path, merged_path: Path, reuse_existing: bool, *, legacy_path: Path | None = None,
+) -> Path:
     """Write the original CSV values to one Parquet, or reuse the existing merge."""
     sources = {name: raw_dir / name for name in config.INPUT_FILES}
     input_order = b"\0".join(name.encode("utf-8") for name in sources)
@@ -43,6 +55,16 @@ def merge_csvs(raw_dir: Path, merged_path: Path, reuse_existing: bool) -> Path:
         if metadata is not None and _inputs_match(sources, merged_path, metadata, input_order):
             print_status(f"Reusing merged Parquet: {merged_path}")
             return merged_path
+        if legacy_path is not None:
+            metadata = io_part.cached_parquet_metadata(legacy_path)
+            if metadata is not None and _inputs_match(sources, legacy_path, metadata, input_order):
+                signature = io_part.file_signature(legacy_path)
+                with io_part.atomic_output_path(merged_path) as staged_path:
+                    copyfile(legacy_path, staged_path)
+                    if io_part.file_signature(legacy_path) != signature:
+                        raise RuntimeError("The cached merge changed during migration. Run the pipeline again.")
+                print_status(f"Copied the existing merge to {merged_path}")
+                return merged_path
 
     signatures = {_input_key(name): io_part.file_signature(path) for name, path in sources.items()}
     headers = {name: io_part.read_csv_header(path) for name, path in sources.items()}
@@ -74,3 +96,63 @@ def merge_csvs(raw_dir: Path, merged_path: Path, reuse_existing: bool) -> Path:
         })
     print_status(f"Merged Parquet saved: {merged_path}")
     return merged_path
+
+
+def split_merged(
+    paths: dict[str, Path], validation_start: date, test_start: date, *, reuse_existing: bool,
+) -> None:
+    """Partition the raw merge by local trip completion time in original row order."""
+    if validation_start >= test_start:
+        raise ValueError("The validation start date must precede the test start date.")
+    if len({paths[split].resolve() for split in config.SPLITS}) != len(config.SPLITS):
+        raise ValueError("Choose distinct paths for the merged Parquets.")
+
+    merged_path = paths["all"]
+    signature = io_part.file_signature(merged_path)
+    shared = {
+        MERGED_ALL_INPUT_METADATA: signature,
+        VALIDATION_START_METADATA: validation_start.isoformat().encode("ascii"),
+        TEST_START_METADATA: test_start.isoformat().encode("ascii"),
+    }
+    metadata = {split: {**shared, SPLIT_METADATA: split.encode("ascii")} for split in config.PARTITIONS}
+    if reuse_existing:
+        cached = {split: io_part.cached_parquet_metadata(paths[split]) or {} for split in config.PARTITIONS}
+        if all(all(cached[split].get(key) == value for key, value in values.items())
+               for split, values in metadata.items()):
+            print_status(f"Reusing train, validation, and test splits for {merged_path}")
+            return
+
+    validation_cutoff, test_cutoff = pd.Timestamp(validation_start), pd.Timestamp(test_start)
+    counts = dict.fromkeys(config.PARTITIONS, 0)
+    rows_from_2024 = dict.fromkeys(config.PARTITIONS, 0)
+    with pq.ParquetFile(merged_path) as merged, ExitStack() as stack:
+        leading_2024 = int((merged.metadata.metadata or {}).get(config.ROWS_2024_METADATA, b"0"))
+        writers = {
+            split: stack.enter_context(io_part.write_parquet(paths[split], merged.schema_arrow.with_metadata(values)))
+            for split, values in metadata.items()
+        }
+        for batch in merged.iter_batches(batch_size=config.CHUNK_ROWS):
+            dropoff = raw_timestamps(batch, DROPOFF_TIMESTAMP)
+            masks = {
+                "train": dropoff.lt(validation_cutoff),
+                "validation": dropoff.ge(validation_cutoff) & dropoff.lt(test_cutoff),
+                "test": dropoff.ge(test_cutoff),
+            }
+            for split, mask in masks.items():
+                rows_from_2024[split] += int(mask.iloc[:leading_2024].sum())
+                selected = batch.filter(pa.array(mask))
+                if selected.num_rows:
+                    writers[split].write_batch(selected)
+                    counts[split] += selected.num_rows
+            leading_2024 = max(0, leading_2024 - batch.num_rows)
+
+        if signature != io_part.file_signature(merged_path):
+            raise RuntimeError("The merged Parquet changed during splitting. Run the pipeline again.")
+        for split, writer in writers.items():
+            writer.add_key_value_metadata({config.ROWS_2024_METADATA: str(rows_from_2024[split])})
+        unassigned = merged.metadata.num_rows - sum(counts.values())
+
+    for split, count in counts.items():
+        print_status(f"Saved {count:,} {split} trips to {paths[split]}")
+    if unassigned:
+        print_status(f"Kept {unassigned:,} trips with invalid or missing drop-off times in {merged_path} only")

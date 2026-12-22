@@ -1,13 +1,7 @@
-"""Add trip features and write the chronological training subset.
-
-Run after standardization. The raw merge supplies the local timestamps for
-the training split and the pickup and drop-off interval counts.
-"""
+"""Add taxi-zone and previous-interval features to the four trip datasets."""
 
 from collections import Counter
-from collections.abc import Iterator
 from contextlib import ExitStack
-from dataclasses import dataclass, replace
 from hashlib import sha256
 from pathlib import Path
 
@@ -21,6 +15,7 @@ import pyarrow.parquet as pq
 import config
 import io_part
 from console import print_status
+from merge_part import MERGED_ALL_INPUT_METADATA, SPLIT_METADATA, TEST_START_METADATA, VALIDATION_START_METADATA
 from standardize_part import (
     DROPOFF_TIMESTAMP,
     MERGED_INPUT_METADATA,
@@ -29,20 +24,15 @@ from standardize_part import (
     STANDARDIZATION_VERSION,
     STANDARDIZED_METADATA,
     raw_timestamps,
-    standardize_parquet,
 )
 
 INTERVAL_SECONDS = 900
 INTERVAL_START = "interval_start_datetime"
 EVENT_COUNTS = {PICKUP_TIMESTAMP: "pickup_count", DROPOFF_TIMESTAMP: "dropoff_count"}
-VALIDATION_MONTHS = 4
 FEATURES_METADATA = b"tlc_feature_engineering"
-FEATURES_VERSION = b"6"
-INTERVAL_FILE_METADATA = b"tlc_feature_interval_file"
+FEATURES_VERSION = b"7"
 ZONE_LOOKUP_METADATA = b"tlc_feature_zone_lookup"
-ZONE_SHARES_FILE_METADATA = b"tlc_feature_zone_shares_file"
-TRAINING_FILE_METADATA = b"tlc_feature_training_file"
-VALIDATION_START_METADATA = b"tlc_validation_start_month"
+LEGACY_VALIDATION_START_METADATA = b"tlc_validation_start_month"
 LOCATION_IDS = {"PULocationID": "pickup", "DOLocationID": "dropoff"}
 ZONE_ATTRIBUTES = {"latitude": pa.float64(), "longitude": pa.float64(), "is_airport": pa.uint8()}
 ZONE_SHARE = "trip_endpoint_share"
@@ -53,6 +43,7 @@ LOCATION_FIELDS = [
     for name, data_type in LOCATION_ATTRIBUTES.items()
 ]
 FEATURE_FIELDS = [pa.field(f"{count}_prev_15min", pa.int64()) for count in EVENT_COUNTS.values()]
+REPLACED_COLUMNS = {*LOCATION_IDS, *(field.name for field in LOCATION_FIELDS + FEATURE_FIELDS)}
 
 
 def _paired_batches(source: pq.ParquetFile, merged: pq.ParquetFile, columns, time_columns):
@@ -67,11 +58,6 @@ def _paired_batches(source: pq.ParquetFile, merged: pq.ParquetFile, columns, tim
         raw = next(raw_batches, None) if rows == raw.num_rows else raw.slice(rows)
     if batch is not None or raw is not None:
         raise ValueError("The working Parquet and raw merge have different row counts.")
-
-
-def _before_validation(timestamps: pd.Series, validation_start: int) -> pa.Array:
-    month = timestamps.dt.year * 12 + timestamps.dt.month
-    return pa.array(month.lt(validation_start))
 
 
 def _load_zone_lookup(data: bytes) -> pa.RecordBatch:
@@ -98,20 +84,20 @@ def _load_zone_lookup(data: bytes) -> pa.RecordBatch:
 
 
 def _build_zone_shares(
-    source: pq.ParquetFile, merged: pq.ParquetFile, zones: pa.RecordBatch, validation_start: int | None
+    source: pq.ParquetFile, merged: pq.ParquetFile, zones: pa.RecordBatch, validation_start: pd.Timestamp,
 ) -> pa.Table:
-    """Count mapped endpoints observed before the validation period."""
+    """Count mapped training endpoints available before validation."""
     zone_ids = zones.column("LocationID")
     mapped = zones.column("location_valid").to_numpy().astype(bool)
     counts = {f"{endpoint}_count": np.zeros(len(zone_ids), dtype=np.int64) for endpoint in LOCATION_IDS.values()}
     id_columns = {name: endpoint for name, endpoint in LOCATION_IDS.items() if name in source.schema_arrow.names}
-    if validation_start is not None and id_columns:
-        for batch, raw in _paired_batches(source, merged, list(id_columns), list(EVENT_COUNTS)):
-            pickup = _before_validation(raw_timestamps(raw, PICKUP_TIMESTAMP), validation_start)
-            dropoff = _before_validation(raw_timestamps(raw, DROPOFF_TIMESTAMP), validation_start)
-            masks = {"pickup": pickup, "dropoff": pc.and_(pickup, dropoff)}
+    if id_columns:
+        for batch, raw in _paired_batches(source, merged, list(id_columns), [PICKUP_TIMESTAMP]):
+            pickup = pa.array(raw_timestamps(raw, PICKUP_TIMESTAMP).lt(validation_start))
             for id_column, endpoint in id_columns.items():
-                ids = batch.column(id_column).filter(masks[endpoint])
+                ids = batch.column(id_column)
+                if endpoint == "pickup":
+                    ids = ids.filter(pickup)
                 indexes = pc.index_in(ids, value_set=zone_ids, skip_nulls=True)
                 counts[f"{endpoint}_count"] += np.bincount(pc.drop_null(indexes).to_numpy(), minlength=len(zone_ids))
 
@@ -150,7 +136,7 @@ def _interval_indexes(timestamps: pd.Series, first_second: int) -> np.ndarray:
     return (seconds - first_second) // INTERVAL_SECONDS
 
 
-def _build_interval_table(merged: pq.ParquetFile) -> tuple[pa.Table, int | None]:
+def _build_interval_table(merged: pq.ParquetFile) -> pa.Table:
     counts = {name: Counter() for name in EVENT_COUNTS.values()}
     for batch in merged.iter_batches(batch_size=config.CHUNK_ROWS, columns=list(EVENT_COUNTS)):
         for event, name in EVENT_COUNTS.items():
@@ -169,13 +155,7 @@ def _build_interval_table(merged: pq.ParquetFile) -> tuple[pa.Table, int | None]
         values[indexes] = np.fromiter(tally.values(), dtype=np.int64)
         columns[name] = values
 
-    # The last pickup interval starts in the same calendar month as that pickup.
-    last_pickup = max(counts[EVENT_COUNTS[PICKUP_TIMESTAMP]], default=None)
-    validation_start = None
-    if last_pickup is not None:
-        latest = pd.Timestamp(int(last_pickup) * INTERVAL_SECONDS, unit="s")
-        validation_start = latest.year * 12 + latest.month - VALIDATION_MONTHS + 1
-    return pa.table(columns), validation_start
+    return pa.table(columns)
 
 
 def _feature_arrays(
@@ -195,255 +175,142 @@ def _feature_arrays(
     return features
 
 
-def _locations_are_current(
-    schema: pa.Schema, cached: dict[bytes, bytes], lookup_signature: bytes, shares_signature: bytes | None
-) -> bool:
-    return (
-        cached.get(FEATURES_METADATA) == FEATURES_VERSION
-        and cached.get(ZONE_LOOKUP_METADATA) == lookup_signature
-        and shares_signature is not None
-        and cached.get(ZONE_SHARES_FILE_METADATA) == shares_signature
-        and all(field in schema for field in LOCATION_FIELDS)
-        and not set(LOCATION_IDS).intersection(schema.names)
-    )
-
-
-def _feature_outputs_are_current(
-    schema: pa.Schema, cached: dict[bytes, bytes], interval_path: Path, training_path: Path
-) -> bool:
-    return (
-        interval_path.is_file()
-        and cached.get(INTERVAL_FILE_METADATA) == io_part.file_signature(interval_path)
-        and training_path.is_file()
-        and cached.get(TRAINING_FILE_METADATA) == io_part.file_signature(training_path)
-        and all(field in schema for field in FEATURE_FIELDS)
-    )
-
-
-def _validation_metadata(validation_start: int | None) -> dict[bytes, bytes]:
-    if validation_start is None:
-        return {}
-    year, month = divmod(validation_start - 1, 12)
-    return {VALIDATION_START_METADATA: f"{year:04d}-{month + 1:02d}".encode("ascii")}
-
-
-def _augmented_batches(
+def _write_split_features(
     source: pq.ParquetFile,
     merged: pq.ParquetFile,
-    output_schema: pa.Schema,
-    original_names: list[str],
+    writer: pq.ParquetWriter,
+    schema: pa.Schema,
     intervals: pa.Table,
     zones: pa.RecordBatch,
-    current_locations: bool,
-) -> Iterator[tuple[pa.RecordBatch, pa.RecordBatch]]:
-    """Yield each augmented batch with its matching raw timestamps."""
+) -> None:
     first_second = intervals[INTERVAL_START][0].value // 1000 if intervals.num_rows else 0
     counts = [intervals[name].to_numpy() for name in EVENT_COUNTS.values()]
-    location_names = [field.name for field in LOCATION_FIELDS]
-    location_inputs = (
-        location_names if current_locations else [name for name in LOCATION_IDS if name in source.schema_arrow.names]
-    )
-    for batch, raw in _paired_batches(
-        source, merged, original_names + location_inputs, [REQUEST_TIMESTAMP, PICKUP_TIMESTAMP]
-    ):
-        request = raw_timestamps(raw, REQUEST_TIMESTAMP)
-        features = _feature_arrays(request, first_second, counts)
-        if current_locations:
-            locations = batch.select(location_names).columns
-        else:
-            locations = _location_arrays(batch, zones)
-        original = batch.select(original_names)
-        augmented = pa.RecordBatch.from_arrays([*original.columns, *locations, *features], schema=output_schema)
-        yield augmented, raw
-
-
-@dataclass(frozen=True)
-class _FeaturePaths:
-    working: Path
-    intervals: Path
-    merged: Path
-    zone_lookup: Path
-    training: Path
-    zone_shares: Path
-
-
-@dataclass(frozen=True)
-class _InputSnapshot:
-    lookup_data: bytes
-    lookup_signature: bytes
-    merged_signature: bytes
-    working_signature: bytes
-    shares_signature: bytes | None
-
-
-def _resolve_feature_paths(
-    working_path: Path,
-    interval_path: Path | None,
-    merged_path: Path | None,
-    zone_lookup_path: Path,
-    training_path: Path | None,
-    zone_shares_path: Path | None,
-) -> _FeaturePaths:
-    if interval_path is None:
-        interval_path = working_path.with_name("trip_counts_15min.parquet")
-    if training_path is None:
-        training_path = working_path.with_name(config.TRAINING_PARQUET.name)
-    if zone_shares_path is None:
-        zone_shares_path = working_path.with_name("zone_trip_shares.csv")
-    if merged_path is None:
-        merged_path = working_path.with_name(config.MERGED_PARQUET.name)
-    destinations = {path.resolve() for path in (working_path, interval_path, training_path, zone_shares_path)}
-    inputs = {zone_lookup_path.resolve(), merged_path.resolve()}
-    if len(destinations) != 4 or destinations.intersection(inputs):
-        raise ValueError("Choose distinct paths for the feature outputs and input files.")
-    return _FeaturePaths(working_path, interval_path, merged_path, zone_lookup_path, training_path, zone_shares_path)
-
-
-def _prepare_feature_inputs(
-    paths: _FeaturePaths, reuse_existing: bool
-) -> tuple[_InputSnapshot, pa.RecordBatch, bool] | None:
-    """Capture input versions and rebuild stale standardization before writing features."""
-    lookup_data = paths.zone_lookup.read_bytes()
-    snapshot = _InputSnapshot(
-        lookup_data=lookup_data,
-        lookup_signature=sha256(lookup_data).hexdigest().encode("ascii"),
-        merged_signature=io_part.file_signature(paths.merged),
-        working_signature=io_part.file_signature(paths.working),
-        shares_signature=io_part.file_signature(paths.zone_shares) if paths.zone_shares.is_file() else None,
-    )
-    with pq.ParquetFile(paths.working) as source:
-        source_schema = source.schema_arrow
-        cached = source.metadata.metadata or {}
-        stale_standardization = (
-            cached.get(STANDARDIZED_METADATA) != STANDARDIZATION_VERSION
-            or cached.get(MERGED_INPUT_METADATA) != snapshot.merged_signature
-        )
-        current_locations = not stale_standardization and _locations_are_current(
-            source_schema, cached, snapshot.lookup_signature, snapshot.shares_signature
-        )
-        if (
-            reuse_existing
-            and current_locations
-            and _feature_outputs_are_current(source_schema, cached, paths.intervals, paths.training)
-        ):
-            return None
-
-    zones = _load_zone_lookup(lookup_data)
-    if stale_standardization or (ZONE_LOOKUP_METADATA in cached and not current_locations):
-        standardize_parquet(paths.merged, paths.working)
-        snapshot = replace(snapshot, working_signature=io_part.file_signature(paths.working))
-    return snapshot, zones, current_locations
-
-
-def _check_paired_inputs(source: pq.ParquetFile, merged: pq.ParquetFile, merged_signature: bytes) -> None:
-    source_metadata = source.metadata.metadata or {}
-    if (
-        source_metadata.get(MERGED_INPUT_METADATA) != merged_signature
-        or source.metadata.num_rows != merged.metadata.num_rows
-    ):
-        raise RuntimeError("The working Parquet and raw merge changed out of sync. Run the pipeline again.")
-
-
-def _check_inputs_unchanged(paths: _FeaturePaths, snapshot: _InputSnapshot, current_locations: bool) -> None:
-    if snapshot.working_signature != io_part.file_signature(paths.working):
-        raise RuntimeError(f"{paths.working} changed during feature engineering. Run the step again.")
-    if snapshot.merged_signature != io_part.file_signature(paths.merged):
-        raise RuntimeError(f"{paths.merged} changed during feature engineering. Run the step again.")
-    if paths.zone_lookup.read_bytes() != snapshot.lookup_data:
-        raise RuntimeError(f"{paths.zone_lookup} changed during feature engineering. Run the step again.")
-    if current_locations and snapshot.shares_signature != io_part.file_signature(paths.zone_shares):
-        raise RuntimeError(f"{paths.zone_shares} changed during feature engineering. Run the step again.")
-
-
-def _write_trip_batches(
-    batches: Iterator[tuple[pa.RecordBatch, pa.RecordBatch]],
-    writer: pq.ParquetWriter,
-    training_writer: pq.ParquetWriter,
-    validation_start: int | None,
-) -> int:
-    training_count = 0
-    for augmented, raw in batches:
-        writer.write_batch(augmented)
-        if validation_start is not None:
-            pickup = raw_timestamps(raw, PICKUP_TIMESTAMP)
-            training = augmented.filter(_before_validation(pickup, validation_start))
-            if training.num_rows:
-                training_writer.write_batch(training)
-                training_count += training.num_rows
-    return training_count
-
-
-def _write_feature_outputs(
-    paths: _FeaturePaths, snapshot: _InputSnapshot, zones: pa.RecordBatch, current_locations: bool
-) -> tuple[int, int]:
-    with pq.ParquetFile(paths.working) as source, pq.ParquetFile(paths.merged) as merged:
-        source_schema = source.schema_arrow
-        _check_paired_inputs(source, merged, snapshot.merged_signature)
-
-        intervals, validation_start = _build_interval_table(merged)
-        replaced_names = {*LOCATION_IDS, *(field.name for field in LOCATION_FIELDS + FEATURE_FIELDS)}
-        original_fields = [field for field in source_schema if field.name not in replaced_names]
-        original_names = [field.name for field in original_fields]
-        output_schema = pa.schema([*original_fields, *LOCATION_FIELDS, *FEATURE_FIELDS], metadata=source_schema.metadata)
-
-        split_metadata = _validation_metadata(validation_start)
-        training_schema = output_schema.with_metadata(split_metadata)
-        with io_part.write_parquet(paths.working, output_schema) as writer:
-            with ExitStack() as artifacts:
-                if not current_locations:
-                    shares = _build_zone_shares(source, merged, zones, validation_start)
-                    staged_csv = artifacts.enter_context(io_part.atomic_output_path(paths.zone_shares))
-                    arrow_csv.write_csv(shares, staged_csv)
-                    zones = _attach_zone_shares(zones, staged_csv)
-                training_writer = artifacts.enter_context(io_part.write_parquet(paths.training, training_schema))
-                interval_writer = artifacts.enter_context(io_part.write_parquet(paths.intervals, intervals.schema))
-                batches = _augmented_batches(
-                    source, merged, output_schema, original_names, intervals, zones, current_locations
-                )
-                training_count = _write_trip_batches(batches, writer, training_writer, validation_start)
-
-                # Windows requires the input file to be closed before the atomic replacement.
-                source.close()
-                _check_inputs_unchanged(paths, snapshot, current_locations)
-                interval_writer.write_table(intervals)
-            writer.add_key_value_metadata({
-                **split_metadata,
-                FEATURES_METADATA: FEATURES_VERSION,
-                INTERVAL_FILE_METADATA: io_part.file_signature(paths.intervals),
-                ZONE_LOOKUP_METADATA: snapshot.lookup_signature,
-                ZONE_SHARES_FILE_METADATA: io_part.file_signature(paths.zone_shares),
-                TRAINING_FILE_METADATA: io_part.file_signature(paths.training),
-            })
-    return intervals.num_rows, training_count
+    original_names = [name for name in source.schema_arrow.names if name not in REPLACED_COLUMNS]
+    for batch, raw in _paired_batches(source, merged, None, [REQUEST_TIMESTAMP]):
+        locations = _location_arrays(batch, zones)
+        features = _feature_arrays(raw_timestamps(raw, REQUEST_TIMESTAMP), first_second, counts)
+        columns = [*batch.select(original_names).columns, *locations, *features]
+        writer.write_batch(pa.RecordBatch.from_arrays(columns, schema=schema))
 
 
 def add_features(
-    working_path: Path = config.WORKING_PARQUET,
-    interval_path: Path | None = None,
+    standardized_paths: dict[str, Path],
+    merged_paths: dict[str, Path],
+    output_paths: dict[str, Path],
     *,
+    interval_path: Path,
+    zone_lookup_path: Path,
+    zone_shares_path: Path,
     reuse_existing: bool = False,
-    merged_path: Path | None = None,
-    zone_lookup_path: Path = config.TAXI_ZONE_LOOKUP,
-    training_path: Path | None = None,
-    zone_shares_path: Path | None = None,
-) -> Path:
-    """Reuse a finished feature stage or atomically add it to the working Parquet."""
-    paths = _resolve_feature_paths(
-        working_path, interval_path, merged_path, zone_lookup_path, training_path, zone_shares_path
-    )
-    prepared = _prepare_feature_inputs(paths, reuse_existing)
-    if prepared is None:
-        print_status(f"Reusing engineered features and training data: {paths.working}")
-        return paths.working
+) -> dict[str, Path]:
+    """Build matching feature files from the standardized and raw splits."""
+    input_paths = [*standardized_paths.values(), *merged_paths.values()]
+    paths = [*input_paths, *output_paths.values(), interval_path, zone_lookup_path, zone_shares_path]
+    if len({path.resolve() for path in paths}) != len(paths):
+        raise ValueError("Choose distinct paths for the feature inputs and outputs.")
 
-    snapshot, zones, current_locations = prepared
-    interval_count, training_count = _write_feature_outputs(paths, snapshot, zones, current_locations)
-    print_status(f"Saved {interval_count:,} trip-count intervals to {paths.intervals}")
-    print_status(f"Saved {training_count:,} training trips to {paths.training}")
-    print_status(f"Zone trip shares: {paths.zone_shares}")
-    print_status(f"Added taxi-zone and trip-count features to {paths.working}")
-    return paths.working
+    signatures = {path: io_part.file_signature(path) for path in input_paths}
+    lookup_data = zone_lookup_path.read_bytes()
+    with ExitStack() as inputs:
+        merged = {split: inputs.enter_context(pq.ParquetFile(merged_paths[split])) for split in config.SPLITS}
+        sources = {split: inputs.enter_context(pq.ParquetFile(standardized_paths[split])) for split in config.SPLITS}
+        training_metadata = merged["train"].metadata.metadata or {}
+        cutoff_keys = (VALIDATION_START_METADATA, TEST_START_METADATA)
+        if any(key not in training_metadata for key in cutoff_keys):
+            raise ValueError("The merged training file must record both split dates.")
+        cutoffs = {key: training_metadata[key] for key in cutoff_keys}
+        raw_all_signature = signatures[merged_paths["all"]]
+        for split in config.SPLITS:
+            source, raw = sources[split], merged[split]
+            standardized = source.metadata.metadata or {}
+            if (
+                standardized.get(STANDARDIZED_METADATA) != STANDARDIZATION_VERSION
+                or standardized.get(MERGED_INPUT_METADATA) != signatures[merged_paths[split]]
+                or source.metadata.num_rows != raw.metadata.num_rows
+            ):
+                raise ValueError(f"The standardized {split} file must match its raw merge.")
+            if split != "all":
+                expected = {
+                    **cutoffs, MERGED_ALL_INPUT_METADATA: raw_all_signature, SPLIT_METADATA: split.encode("ascii"),
+                }
+                raw_metadata = raw.metadata.metadata or {}
+                if any(raw_metadata.get(key) != value for key, value in expected.items()):
+                    raise ValueError(f"The merged {split} file must match the full merge and split dates.")
+
+        shared_metadata = {
+            **cutoffs,
+            FEATURES_METADATA: FEATURES_VERSION,
+            ZONE_LOOKUP_METADATA: sha256(lookup_data).hexdigest().encode("ascii"),
+            MERGED_ALL_INPUT_METADATA: raw_all_signature,
+            b"tlc_feature_training_input": signatures[standardized_paths["train"]],
+        }
+        metadata = {
+            split: {
+                **shared_metadata,
+                SPLIT_METADATA: split.encode("ascii"),
+                MERGED_INPUT_METADATA: signatures[merged_paths[split]],
+                b"tlc_feature_standardized_input": signatures[standardized_paths[split]],
+            }
+            for split in config.SPLITS
+        }
+        artifacts = {
+            b"tlc_feature_interval_file": interval_path,
+            b"tlc_feature_zone_shares_file": zone_shares_path,
+        }
+        if reuse_existing:
+            cached = {split: io_part.cached_parquet_metadata(output_paths[split]) or {} for split in config.SPLITS}
+            if all(
+                cached[split].get(key) == value
+                for split, values in metadata.items()
+                for key, value in values.items()
+            ) and all(path.is_file() and cached["all"].get(key) == io_part.file_signature(path)
+                      for key, path in artifacts.items()):
+                print_status(f"Reusing feature datasets in {output_paths['all'].parent}")
+                return output_paths
+
+        zones = _load_zone_lookup(lookup_data)
+        intervals = _build_interval_table(merged["all"])
+        cutoff = pd.Timestamp(cutoffs[VALIDATION_START_METADATA].decode("ascii"))
+        shares = _build_zone_shares(sources["train"], merged["train"], zones, cutoff)
+        schemas = {}
+        for split, source in sources.items():
+            original = [field for field in source.schema_arrow if field.name not in REPLACED_COLUMNS]
+            schemas[split] = pa.schema([*original, *LOCATION_FIELDS, *FEATURE_FIELDS], metadata=metadata[split])
+
+        with io_part.write_parquet(output_paths["all"], schemas["all"]) as all_writer:
+            with ExitStack() as staged:
+                staged_shares = staged.enter_context(io_part.atomic_output_path(zone_shares_path))
+                arrow_csv.write_csv(shares, staged_shares)
+                zones = _attach_zone_shares(zones, staged_shares)
+                staged_intervals = staged.enter_context(io_part.atomic_output_path(interval_path))
+                pq.write_table(intervals, staged_intervals, compression="zstd")
+                artifact_signatures = {
+                    b"tlc_feature_interval_file": io_part.file_signature(staged_intervals),
+                    b"tlc_feature_zone_shares_file": io_part.file_signature(staged_shares),
+                }
+                writers = {"all": all_writer}
+                for split in config.PARTITIONS:
+                    writers[split] = staged.enter_context(io_part.write_parquet(output_paths[split], schemas[split]))
+                for split, writer in writers.items():
+                    _write_split_features(sources[split], merged[split], writer, schemas[split], intervals, zones)
+                if any(io_part.file_signature(path) != signature for path, signature in signatures.items()):
+                    raise RuntimeError("A feature input changed during processing. Run the pipeline again.")
+                if zone_lookup_path.read_bytes() != lookup_data:
+                    raise RuntimeError("The taxi-zone lookup changed during processing. Run the pipeline again.")
+            all_writer.add_key_value_metadata(artifact_signatures)
+
+        for split, source in sources.items():
+            print_status(f"Saved {source.metadata.num_rows:,} engineered {split} trips to {output_paths[split]}")
+    return output_paths
 
 
 if __name__ == "__main__":
-    add_features(reuse_existing=config.REUSE_FEATURE_ENGINEERING, merged_path=config.MERGED_PARQUET)
+    add_features(
+        config.STANDARDIZED_PARQUETS,
+        config.MERGED_PARQUETS,
+        config.WORKING_PARQUETS,
+        interval_path=config.TRIP_COUNTS_PARQUET,
+        zone_lookup_path=config.TAXI_ZONE_LOOKUP,
+        zone_shares_path=config.ZONE_SHARES_CSV,
+        reuse_existing=config.REUSE_FEATURE_ENGINEERING,
+    )

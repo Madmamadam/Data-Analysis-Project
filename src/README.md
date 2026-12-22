@@ -4,11 +4,13 @@ Phase 3 uses sampled New York City for-hire trip records to study two prediction
 
 ## Current pipeline
 
-The Phase 3 code prepares trip records and can train an autoencoder and cluster trips. The inherited cache has 12,346,208 trips, of which 10,266,752 have pickup timestamps before the June 2026 holdout. The prepared feature tables contain 19 columns. Both prediction models still need to be implemented.
+The pipeline prepares trip records for training and evaluation. It puts completed trips into chronological splits using local drop-off time. Training ends before June 1, 2026, validation runs through July 31, and test starts August 1. Both cutoffs are in `code/config.py`. Trips without a valid drop-off time stay in the full dataset.
+
+Merge, standardization, feature engineering, and preembedding each write `_all`, `_train`, `_validation`, and `_test` Parquets. Zone shares and preembedding scales are fitted on training data. The main entry point returns `preembedding_test.parquet` for downstream use. The standalone encoder and clustering scripts are available, and both prediction models still need to be implemented.
 
 ## Prediction inputs
 
-- **Pickup wait.** The training target is `request_to_pickup_minutes` from `working.parquet`. Candidate inputs at request time include calendar features, request flags, the requested pickup zone, and previous completed interval counts if a live feed supplies them. Check that the recorded zone agrees with the zone known at booking before using it. Score predictions with mean absolute error in minutes.
+- **Pickup wait.** The training target is `request_to_pickup_minutes` from `working_train.parquet`. Candidate inputs at request time include calendar features, request flags, the requested pickup zone, and previous completed interval counts if a live feed supplies them. Check that the recorded zone agrees with the zone known at booking before using it. Score predictions with mean absolute error in minutes.
 - **Next-hour revenue.** The intended output is one revenue forecast per zone for the coming hour. Train on past zone-hour observations and use calendar features and revenue and trip counts available by the forecast time. The raw merge contains the zone, timestamps, fare components, driver pay, and sampling weights needed to construct a target. Define whose revenue to count, when to attribute it, and whether to estimate full-market totals before training. Score predictions with mean absolute error in currency per zone-hour once that target is fixed.
 
 ## Run preprocessing

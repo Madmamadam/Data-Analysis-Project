@@ -4,8 +4,8 @@
 Run this module after main.py to save the plots in output/. The heatmaps use
 all sampled trips as their denominator. The license charts show the individual
 and combined shares of HV0003 and HV0005 in each pickup month.
-The trip-volume heatmap uses the new sample's weights from merged.parquet.
-Lyft and combined provider plots use the original license codes in merged.parquet.
+The trip-volume heatmap uses the sample weights from merged_all.parquet.
+Lyft and combined provider plots use the original license codes in merged_all.parquet.
 """
 
 from pathlib import Path

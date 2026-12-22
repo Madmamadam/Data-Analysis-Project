@@ -19,7 +19,8 @@ from torch import nn
 import config
 import io_part
 from console import print_status
-from feature_engineering_step import VALIDATION_START_METADATA, _paired_batches
+from feature_engineering_step import LEGACY_VALIDATION_START_METADATA, _paired_batches
+from merge_part import MERGED_ALL_INPUT_METADATA, SPLIT_METADATA, TEST_START_METADATA, VALIDATION_START_METADATA
 from standardize_part import PICKUP_TIMESTAMP, raw_timestamps
 
 EMBEDDING_VERSION = b"1"
@@ -72,16 +73,43 @@ def _input_columns(full: pq.ParquetFile, training: pq.ParquetFile) -> list[str]:
 
 def _validation_sample(
     full: pq.ParquetFile, training: pq.ParquetFile, merged: pq.ParquetFile, columns: list[str], limit: int,
-) -> tuple[np.ndarray, bytes]:
+    validation: pq.ParquetFile | None = None,
+) -> tuple[np.ndarray, dict[bytes, bytes]]:
     full_meta = full.metadata.metadata or {}
     train_meta = training.metadata.metadata or {}
-    cutoff = full_meta.get(VALIDATION_START_METADATA)
+    split_by_dropoff = VALIDATION_START_METADATA in full_meta
+    cutoff_key = VALIDATION_START_METADATA if split_by_dropoff else LEGACY_VALIDATION_START_METADATA
+    cutoff = full_meta.get(cutoff_key)
     shared_keys = (
-        VALIDATION_START_METADATA, b"tlc_preembedding_rules_sha256", b"tlc_preembedding_scalers",
+        cutoff_key, TEST_START_METADATA, MERGED_ALL_INPUT_METADATA,
+        b"tlc_preembedding_rules_sha256", b"tlc_preembedding_scalers",
         b"tlc_preembedding_working_input", b"tlc_preembedding_training_input",
+        b"tlc_preembedding_validation_input", b"tlc_preembedding_test_input",
     )
     if cutoff is None or any(full_meta.get(key) != train_meta.get(key) for key in shared_keys):
         raise ValueError("Use paired preembedding Parquets with a shared validation cutoff and scaling rules.")
+    if split_by_dropoff:
+        test_cutoff = full_meta.get(TEST_START_METADATA)
+        if test_cutoff is None or validation is None:
+            raise ValueError("Pass the validation Parquet and use files with both drop-off cutoffs.")
+        validation_meta = validation.metadata.metadata or {}
+        if (
+            validation_meta.get(SPLIT_METADATA) != b"validation"
+            or any(full_meta.get(key) != validation_meta.get(key) for key in shared_keys)
+            or not full.schema_arrow.equals(validation.schema_arrow)
+            or not validation.metadata.num_rows
+        ):
+            raise ValueError("Use the matching, nonempty preembedding validation Parquet.")
+        stride = ceil(validation.metadata.num_rows / limit)
+        seen = 0
+        samples = []
+        for batch in validation.iter_batches(batch_size=config.CHUNK_ROWS, columns=columns):
+            chosen = np.arange((-seen) % stride, batch.num_rows, stride)
+            if len(chosen):
+                samples.append(io_part.numeric_batch_matrix(batch.take(pa.array(chosen))))
+            seen += batch.num_rows
+        return np.concatenate(samples), {cutoff_key: cutoff, TEST_START_METADATA: test_cutoff}
+
     if full.metadata.num_rows != merged.metadata.num_rows or PICKUP_TIMESTAMP not in merged.schema_arrow.names:
         raise ValueError("The raw merge must match the full preembedding rows and contain pickup timestamps.")
 
@@ -91,18 +119,18 @@ def _validation_sample(
     before_cutoff = holdout_rows = 0
     samples = []
     for features, raw in _paired_batches(full, merged, columns, [PICKUP_TIMESTAMP]):
-        pickups = raw_timestamps(raw, PICKUP_TIMESTAMP)
-        before_cutoff += pickups.lt(cutoff_date).sum()
-        eligible = np.flatnonzero(pickups.ge(cutoff_date).to_numpy())
-        # Take every stride-th eligible row across the four held-out months.
+        events = raw_timestamps(raw, PICKUP_TIMESTAMP)
+        before_cutoff += events.lt(cutoff_date).sum()
+        eligible = np.flatnonzero(events.ge(cutoff_date).to_numpy())
+        # Take every stride-th eligible row across the validation period.
         chosen = eligible[(-holdout_rows) % stride::stride]
         holdout_rows += len(eligible)
         if len(chosen):
             samples.append(io_part.numeric_batch_matrix(features.take(pa.array(chosen))))
 
     if not samples or before_cutoff != training_rows:
-        raise ValueError("The raw pickup timestamps do not match the preembedding training and holdout split.")
-    return np.concatenate(samples), cutoff
+        raise ValueError("The raw timestamps do not match the preembedding training and validation split.")
+    return np.concatenate(samples), {cutoff_key: cutoff}
 
 
 def _training_batches(
@@ -232,6 +260,7 @@ def train_and_embed(
     training_path: Path,
     merged_path: Path,
     *,
+    validation_path: Path | None = None,
     output_dir: Path | None = None,
     settings: config.EmbeddingSettings = config.EMBEDDING,
     reuse_existing: bool = config.REUSE_EMBEDDING,
@@ -243,6 +272,8 @@ def train_and_embed(
     full_output = output_dir / "embeddings.parquet"
     training_output = output_dir / "embeddings_training.parquet"
     inputs = {"full": full_path, "training": training_path, "merged": merged_path}
+    if validation_path is not None:
+        inputs["validation"] = validation_path
     paths = (*inputs.values(), encoder_path, full_output, training_output)
     if len({path.resolve() for path in paths}) != len(paths):
         raise ValueError("Choose distinct inputs and outputs for embedding.")
@@ -270,8 +301,18 @@ def train_and_embed(
     try:
         with pq.ParquetFile(full_path) as full, pq.ParquetFile(training_path) as training:
             columns = _input_columns(full, training)
+            full_metadata = full.metadata.metadata or {}
+            raw_signature = full_metadata.get(MERGED_ALL_INPUT_METADATA)
+            if raw_signature is not None and raw_signature.decode("ascii") != signatures["merged"]:
+                raise ValueError("The raw merge must be the one used to build the preembedding datasets.")
             with pq.ParquetFile(merged_path) as merged:
-                validation, cutoff = _validation_sample(full, training, merged, columns, settings.validation_rows)
+                if validation_path is None:
+                    validation, split_metadata = _validation_sample(full, training, merged, columns, settings.validation_rows)
+                else:
+                    with pq.ParquetFile(validation_path) as validation_source:
+                        validation, split_metadata = _validation_sample(
+                            full, training, merged, columns, settings.validation_rows, validation_source,
+                        )
             device_name = torch.cuda.get_device_name(device) if device.type == "cuda" else "CPU"
             print_status(
                 f"Training {len(columns)} input features on {device_name} with {len(validation):,} validation rows",
@@ -286,7 +327,7 @@ def train_and_embed(
             with io_part.atomic_output_path(encoder_path) as staged_encoder:
                 torch.jit.save(portable_encoder, str(staged_encoder), _extra_files={"embedding.json": details})
                 metadata = {
-                    **cache_metadata, VALIDATION_START_METADATA: cutoff, b"tlc_embedding_run": details,
+                    **cache_metadata, **split_metadata, b"tlc_embedding_run": details,
                     config.EMBEDDING_ENCODER_HASH: sha256(staged_encoder.read_bytes()).hexdigest().encode("ascii"),
                 }
                 fields = [pa.field(f"embedding_{index:02d}", pa.float32(), nullable=False) for index in range(settings.embedding_dim)]
