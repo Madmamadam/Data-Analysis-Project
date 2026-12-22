@@ -16,15 +16,15 @@ def main() -> Path:
         merged, train_path=paths.MERGED_TRAIN, validation_path=paths.MERGED_VALIDATION, test_path=paths.MERGED_TEST,
     )
     train = splits["train"]
-    standardized = standardize_part.standardize_parquet(train, paths.STANDARDIZED_TRAIN)
-    features = feature_engineering_step.add_features(
-        standardized, train, paths.WORKING_TRAIN,
+    standardized_train = standardize_part.standardize_parquet(train, paths.STANDARDIZED_TRAIN)
+    features_train = feature_engineering_step.add_features(
+        standardized_train, train, paths.WORKING_TRAIN,
         interval_path=paths.TRIP_COUNTS,
         zone_lookup_path=paths.TAXI_ZONE_LOOKUP,
         zone_shares_path=paths.ZONE_SHARES,
     )
-    fitted = embedding_step.fit_preembedding(features, paths.PREEMBEDDING_RULES)
-    return embedding_step.prepare_preembedding(features, paths.PREEMBEDDING_TRAIN, fitted)
+    fitted_train = embedding_step.fit_preembedding(features_train, paths.PREEMBEDDING_RULES)
+    return embedding_step.prepare_preembedding(features_train, paths.PREEMBEDDING_TRAIN, fitted_train)
 
 
 if __name__ == "__main__":
