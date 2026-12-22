@@ -61,3 +61,22 @@ class ClusteringSettings:
 
 
 CLUSTERING = ClusteringSettings()
+
+
+@dataclass(frozen=True)
+class Phase3Settings:
+    observation_end: date = date(2026, 10, 1)
+    timezone: str = "America/New_York"
+    seed: int = 42
+    fit_rows: int = 350_000
+    threads: int = 4
+    bootstrap_draws: int = 800
+    ridge_alphas: tuple[float, ...] = (1.0, 20.0)
+    boosting_candidates: tuple[tuple[int, int], ...] = ((80, 15), (140, 31))
+    minimum_history: int = 10
+    earnings_overhead_minutes: int = 5
+    earnings_max_trip_hours: int = 6
+    trim_each_tail: float = 0.01
+
+
+PHASE3 = Phase3Settings()
