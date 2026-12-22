@@ -7,6 +7,7 @@ the training split and the pickup and drop-off interval counts.
 from collections import Counter
 from collections.abc import Iterator
 from contextlib import ExitStack
+from dataclasses import dataclass, replace
 from hashlib import sha256
 from pathlib import Path
 
@@ -256,17 +257,33 @@ def _augmented_batches(
         yield augmented, raw
 
 
-def add_features(
-    working_path: Path = config.WORKING_PARQUET,
-    interval_path: Path | None = None,
-    *,
-    reuse_existing: bool = False,
-    merged_path: Path | None = None,
-    zone_lookup_path: Path = config.TAXI_ZONE_LOOKUP,
-    training_path: Path | None = None,
-    zone_shares_path: Path | None = None,
-) -> Path:
-    """Reuse a finished feature stage or atomically add it to the working Parquet."""
+@dataclass(frozen=True)
+class _FeaturePaths:
+    working: Path
+    intervals: Path
+    merged: Path
+    zone_lookup: Path
+    training: Path
+    zone_shares: Path
+
+
+@dataclass(frozen=True)
+class _InputSnapshot:
+    lookup_data: bytes
+    lookup_signature: bytes
+    merged_signature: bytes
+    working_signature: bytes
+    shares_signature: bytes | None
+
+
+def _resolve_feature_paths(
+    working_path: Path,
+    interval_path: Path | None,
+    merged_path: Path | None,
+    zone_lookup_path: Path,
+    training_path: Path | None,
+    zone_shares_path: Path | None,
+) -> _FeaturePaths:
     if interval_path is None:
         interval_path = working_path.with_name("trip_counts_15min.parquet")
     if training_path is None:
@@ -279,43 +296,89 @@ def add_features(
     inputs = {zone_lookup_path.resolve(), merged_path.resolve()}
     if len(destinations) != 4 or destinations.intersection(inputs):
         raise ValueError("Choose distinct paths for the feature outputs and input files.")
+    return _FeaturePaths(working_path, interval_path, merged_path, zone_lookup_path, training_path, zone_shares_path)
 
-    lookup_data = zone_lookup_path.read_bytes()
-    lookup_signature = sha256(lookup_data).hexdigest().encode("ascii")
-    merged_signature = io_part.file_signature(merged_path)
-    original_signature = io_part.file_signature(working_path)
-    shares_signature = io_part.file_signature(zone_shares_path) if zone_shares_path.is_file() else None
-    with pq.ParquetFile(working_path) as source:
+
+def _prepare_feature_inputs(
+    paths: _FeaturePaths, reuse_existing: bool
+) -> tuple[_InputSnapshot, pa.RecordBatch, bool] | None:
+    """Capture input versions and rebuild stale standardization before writing features."""
+    lookup_data = paths.zone_lookup.read_bytes()
+    snapshot = _InputSnapshot(
+        lookup_data=lookup_data,
+        lookup_signature=sha256(lookup_data).hexdigest().encode("ascii"),
+        merged_signature=io_part.file_signature(paths.merged),
+        working_signature=io_part.file_signature(paths.working),
+        shares_signature=io_part.file_signature(paths.zone_shares) if paths.zone_shares.is_file() else None,
+    )
+    with pq.ParquetFile(paths.working) as source:
         source_schema = source.schema_arrow
         cached = source.metadata.metadata or {}
         stale_standardization = (
             cached.get(STANDARDIZED_METADATA) != STANDARDIZATION_VERSION
-            or cached.get(MERGED_INPUT_METADATA) != merged_signature
+            or cached.get(MERGED_INPUT_METADATA) != snapshot.merged_signature
         )
         current_locations = not stale_standardization and _locations_are_current(
-            source_schema, cached, lookup_signature, shares_signature
+            source_schema, cached, snapshot.lookup_signature, snapshot.shares_signature
         )
         if (
             reuse_existing
             and current_locations
-            and _feature_outputs_are_current(source_schema, cached, interval_path, training_path)
+            and _feature_outputs_are_current(source_schema, cached, paths.intervals, paths.training)
         ):
-            print_status(f"Reusing engineered features and training data: {working_path}")
-            return working_path
+            return None
 
     zones = _load_zone_lookup(lookup_data)
     if stale_standardization or (ZONE_LOOKUP_METADATA in cached and not current_locations):
-        standardize_parquet(merged_path, working_path)
-        original_signature = io_part.file_signature(working_path)
+        standardize_parquet(paths.merged, paths.working)
+        snapshot = replace(snapshot, working_signature=io_part.file_signature(paths.working))
+    return snapshot, zones, current_locations
 
-    with pq.ParquetFile(working_path) as source, pq.ParquetFile(merged_path) as merged:
+
+def _check_paired_inputs(source: pq.ParquetFile, merged: pq.ParquetFile, merged_signature: bytes) -> None:
+    source_metadata = source.metadata.metadata or {}
+    if (
+        source_metadata.get(MERGED_INPUT_METADATA) != merged_signature
+        or source.metadata.num_rows != merged.metadata.num_rows
+    ):
+        raise RuntimeError("The working Parquet and raw merge changed out of sync. Run the pipeline again.")
+
+
+def _check_inputs_unchanged(paths: _FeaturePaths, snapshot: _InputSnapshot, current_locations: bool) -> None:
+    if snapshot.working_signature != io_part.file_signature(paths.working):
+        raise RuntimeError(f"{paths.working} changed during feature engineering. Run the step again.")
+    if snapshot.merged_signature != io_part.file_signature(paths.merged):
+        raise RuntimeError(f"{paths.merged} changed during feature engineering. Run the step again.")
+    if paths.zone_lookup.read_bytes() != snapshot.lookup_data:
+        raise RuntimeError(f"{paths.zone_lookup} changed during feature engineering. Run the step again.")
+    if current_locations and snapshot.shares_signature != io_part.file_signature(paths.zone_shares):
+        raise RuntimeError(f"{paths.zone_shares} changed during feature engineering. Run the step again.")
+
+
+def _write_trip_batches(
+    batches: Iterator[tuple[pa.RecordBatch, pa.RecordBatch]],
+    writer: pq.ParquetWriter,
+    training_writer: pq.ParquetWriter,
+    validation_start: int | None,
+) -> int:
+    training_count = 0
+    for augmented, raw in batches:
+        writer.write_batch(augmented)
+        if validation_start is not None:
+            pickup = raw_timestamps(raw, PICKUP_TIMESTAMP)
+            training = augmented.filter(_before_validation(pickup, validation_start))
+            if training.num_rows:
+                training_writer.write_batch(training)
+                training_count += training.num_rows
+    return training_count
+
+
+def _write_feature_outputs(
+    paths: _FeaturePaths, snapshot: _InputSnapshot, zones: pa.RecordBatch, current_locations: bool
+) -> tuple[int, int]:
+    with pq.ParquetFile(paths.working) as source, pq.ParquetFile(paths.merged) as merged:
         source_schema = source.schema_arrow
-        source_metadata = source.metadata.metadata or {}
-        if (
-            source_metadata.get(MERGED_INPUT_METADATA) != merged_signature
-            or source.metadata.num_rows != merged.metadata.num_rows
-        ):
-            raise RuntimeError("The working Parquet and raw merge changed out of sync. Run the pipeline again.")
+        _check_paired_inputs(source, merged, snapshot.merged_signature)
 
         intervals, validation_start = _build_interval_table(merged)
         replaced_names = {*LOCATION_IDS, *(field.name for field in LOCATION_FIELDS + FEATURE_FIELDS)}
@@ -325,51 +388,61 @@ def add_features(
 
         split_metadata = _validation_metadata(validation_start)
         training_schema = output_schema.with_metadata(split_metadata)
-        training_count = 0
-        with io_part.write_parquet(working_path, output_schema) as writer:
+        with io_part.write_parquet(paths.working, output_schema) as writer:
             with ExitStack() as artifacts:
                 if not current_locations:
                     shares = _build_zone_shares(source, merged, zones, validation_start)
-                    staged_csv = artifacts.enter_context(io_part.atomic_output_path(zone_shares_path))
+                    staged_csv = artifacts.enter_context(io_part.atomic_output_path(paths.zone_shares))
                     arrow_csv.write_csv(shares, staged_csv)
                     zones = _attach_zone_shares(zones, staged_csv)
-                training_writer = artifacts.enter_context(io_part.write_parquet(training_path, training_schema))
-                interval_writer = artifacts.enter_context(io_part.write_parquet(interval_path, intervals.schema))
-                for augmented, raw in _augmented_batches(
+                training_writer = artifacts.enter_context(io_part.write_parquet(paths.training, training_schema))
+                interval_writer = artifacts.enter_context(io_part.write_parquet(paths.intervals, intervals.schema))
+                batches = _augmented_batches(
                     source, merged, output_schema, original_names, intervals, zones, current_locations
-                ):
-                    writer.write_batch(augmented)
-                    if validation_start is not None:
-                        training = augmented.filter(_before_validation(raw_timestamps(raw, PICKUP_TIMESTAMP), validation_start))
-                        if training.num_rows:
-                            training_writer.write_batch(training)
-                            training_count += training.num_rows
+                )
+                training_count = _write_trip_batches(batches, writer, training_writer, validation_start)
 
                 # Windows requires the input file to be closed before the atomic replacement.
                 source.close()
-                if original_signature != io_part.file_signature(working_path):
-                    raise RuntimeError(f"{working_path} changed during feature engineering. Run the step again.")
-                if merged_signature != io_part.file_signature(merged_path):
-                    raise RuntimeError(f"{merged_path} changed during feature engineering. Run the step again.")
-                if zone_lookup_path.read_bytes() != lookup_data:
-                    raise RuntimeError(f"{zone_lookup_path} changed during feature engineering. Run the step again.")
-                if current_locations and shares_signature != io_part.file_signature(zone_shares_path):
-                    raise RuntimeError(f"{zone_shares_path} changed during feature engineering. Run the step again.")
+                _check_inputs_unchanged(paths, snapshot, current_locations)
                 interval_writer.write_table(intervals)
             writer.add_key_value_metadata({
                 **split_metadata,
                 FEATURES_METADATA: FEATURES_VERSION,
-                INTERVAL_FILE_METADATA: io_part.file_signature(interval_path),
-                ZONE_LOOKUP_METADATA: lookup_signature,
-                ZONE_SHARES_FILE_METADATA: io_part.file_signature(zone_shares_path),
-                TRAINING_FILE_METADATA: io_part.file_signature(training_path),
+                INTERVAL_FILE_METADATA: io_part.file_signature(paths.intervals),
+                ZONE_LOOKUP_METADATA: snapshot.lookup_signature,
+                ZONE_SHARES_FILE_METADATA: io_part.file_signature(paths.zone_shares),
+                TRAINING_FILE_METADATA: io_part.file_signature(paths.training),
             })
+    return intervals.num_rows, training_count
 
-    print_status(f"Saved {intervals.num_rows:,} trip-count intervals to {interval_path}")
-    print_status(f"Saved {training_count:,} training trips to {training_path}")
-    print_status(f"Zone trip shares: {zone_shares_path}")
-    print_status(f"Added taxi-zone and trip-count features to {working_path}")
-    return working_path
+
+def add_features(
+    working_path: Path = config.WORKING_PARQUET,
+    interval_path: Path | None = None,
+    *,
+    reuse_existing: bool = False,
+    merged_path: Path | None = None,
+    zone_lookup_path: Path = config.TAXI_ZONE_LOOKUP,
+    training_path: Path | None = None,
+    zone_shares_path: Path | None = None,
+) -> Path:
+    """Reuse a finished feature stage or atomically add it to the working Parquet."""
+    paths = _resolve_feature_paths(
+        working_path, interval_path, merged_path, zone_lookup_path, training_path, zone_shares_path
+    )
+    prepared = _prepare_feature_inputs(paths, reuse_existing)
+    if prepared is None:
+        print_status(f"Reusing engineered features and training data: {paths.working}")
+        return paths.working
+
+    snapshot, zones, current_locations = prepared
+    interval_count, training_count = _write_feature_outputs(paths, snapshot, zones, current_locations)
+    print_status(f"Saved {interval_count:,} trip-count intervals to {paths.intervals}")
+    print_status(f"Saved {training_count:,} training trips to {paths.training}")
+    print_status(f"Zone trip shares: {paths.zone_shares}")
+    print_status(f"Added taxi-zone and trip-count features to {paths.working}")
+    return paths.working
 
 
 if __name__ == "__main__":
