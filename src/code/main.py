@@ -1,12 +1,18 @@
-import argparse
 from dataclasses import asdict
 from pathlib import Path
 
 import _pipeline_paths as paths
 import config
+from console import print_status
 import embedding_step
 import feature_engineering_step
+import io_part
 import merge_part
+import phase3_data
+import phase3_models
+import phase3_pdf
+import phase3_report
+import phase3_results
 import standardize_part
 
 
@@ -20,8 +26,9 @@ def _raw_splits() -> dict[str, Path]:
 
 
 def main() -> Path:
-    """Split the raw trips and return the prepared training dataset."""
-    train = _raw_splits()["train"]
+    """Prepare training data, run both benchmarks, and generate the report."""
+    splits = _raw_splits()
+    train = splits["train"]
     standardized_train = standardize_part.standardize_parquet(train, paths.STANDARDIZED_TRAIN)
     features_train = feature_engineering_step.add_features(
         standardized_train, train, paths.WORKING_TRAIN,
@@ -30,26 +37,25 @@ def main() -> Path:
         zone_shares_path=paths.ZONE_SHARES,
     )
     fitted_train = embedding_step.fit_preembedding(features_train, paths.PREEMBEDDING_RULES)
-    return embedding_step.prepare_preembedding(features_train, paths.PREEMBEDDING_TRAIN, fitted_train)
+    prepared_train = embedding_step.prepare_preembedding(features_train, paths.PREEMBEDDING_TRAIN, fitted_train)
+    benchmark = _run_benchmarks(splits, paths.PHASE3_DIR, paths.TAXI_ZONE_LOOKUP)
+    report = phase3_report.build_report(benchmark, paths.REPORT_DIR, paths.REPORT_ASSETS)
+    pdf = phase3_pdf.render(report)
+    print_status(f"Saved editable report to {report}")
+    print_status(f"Saved PDF report to {pdf}")
+    return prepared_train
 
 
-def run_phase3() -> Path:
+def _run_benchmarks(splits: dict[str, Path], output_dir: Path, zone_lookup_path: Path) -> Path:
     """Run both task benchmarks with the test stage after validation selection."""
-    import io_part
-    import phase3_data
-    import phase3_models
-    import phase3_results
-
-    splits = _raw_splits()
-    root = paths.PHASE3_DIR
     fitted, validation_results = {}, {}
     settings = asdict(config.PHASE3)
     settings["observation_end"] = config.PHASE3.observation_end.isoformat()
     settings["validation_start"] = config.VALIDATION_START.isoformat()
     settings["test_start"] = config.TEST_START.isoformat()
-    phase3_results.write_json(root / "settings.json", settings)
+    phase3_results.write_json(output_dir / "settings.json", settings)
     for task in ("pickup_wait", "earnings"):
-        output = root / task
+        output = output_dir / task
         training = phase3_data.prepare_dataset(splits["train"], output / "train.parquet", task)
         validation = phase3_data.prepare_dataset(splits["validation"], output / "validation.parquet", task)
         models, selection = phase3_models.fit_comparison(training, validation, task)
@@ -62,15 +68,15 @@ def run_phase3() -> Path:
         validation_results[task] = phase3_results.evaluate(models, selection, validation, output, "validation")
         fitted[task] = models, selection
         if task == "earnings":
-            phase3_results.plot_earnings_exploration(training, paths.TAXI_ZONE_LOOKUP, output)
+            phase3_results.plot_earnings_exploration(training, zone_lookup_path, output)
 
     test_results = {}
     for task, (models, selection) in fitted.items():
-        output = root / task
+        output = output_dir / task
         test = phase3_data.prepare_dataset(splits["test"], output / "test.parquet", task)
         test_results[task] = phase3_results.evaluate(models, selection, test, output, "test")
 
-    return phase3_results.write_json(root / "benchmark.json", {
+    return phase3_results.write_json(output_dir / "benchmark.json", {
         "settings": settings,
         "selection": {task: selection for task, (_, selection) in fitted.items()},
         "validation": validation_results,
@@ -79,9 +85,4 @@ def run_phase3() -> Path:
 
 
 if __name__ == "__main__":
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--phase3", action="store_true", help="Run the Phase 3 predictive benchmarks")
-    if parser.parse_args().phase3:
-        run_phase3()
-    else:
-        main()
+    main()

@@ -1,11 +1,12 @@
 """Refresh the editable Phase 3 report and its bundled evidence from a benchmark run."""
 
-import argparse
 import csv
 import json
 from html import escape
 from pathlib import Path
 from shutil import copy2
+
+import io_part
 
 TASKS = {"pickup_wait": "انتظار تا سوارشدن", "earnings": "نرخ پرداخت"}
 UNITS = {"pickup_wait": "دقیقه", "earnings": "دلار بر ساعت"}
@@ -23,22 +24,24 @@ def ltr(value: object) -> str:
     return f'<bdi dir="ltr">{escape(str(value))}</bdi>'
 
 
-def table(headers: list[str], rows: list[list[str]]) -> str:
+def table(caption: str, headers: list[str], rows: list[list[str]]) -> str:
     head = "".join(f"<th>{column}</th>" for column in headers)
     body = "".join("<tr>" + "".join(f"<td>{value}</td>" for value in row) + "</tr>" for row in rows)
-    return f"<table><thead><tr>{head}</tr></thead><tbody>{body}</tbody></table>"
+    return f"<table><caption>{caption}</caption><thead><tr>{head}</tr></thead><tbody>{body}</tbody></table>"
 
 
 def number(value: float | None) -> str:
     return ltr("—" if value is None else f"{value:.3f}")
 
 
-def build_report(run_dir: Path, report_dir: Path) -> Path:
+def build_report(benchmark_path: Path, report_dir: Path, assets_dir: Path) -> Path:
+    """Write the editable report and copy its evidence and font assets."""
+    run_dir = benchmark_path.parent
     evidence = report_dir / "requirements"
-    benchmark = json.loads((run_dir / "benchmark.json").read_text(encoding="utf-8"))
-    template = (evidence / "report_template.html").read_text(encoding="utf-8")
+    benchmark = json.loads(benchmark_path.read_text(encoding="utf-8"))
+    template = (assets_dir / "report_template.html").read_text(encoding="utf-8")
     coverage, trials, comparisons, subgroups, comments = [], [], [], [], []
-    for task, title in TASKS.items():
+    for (task, title), test_table, subgroup_table in zip(TASKS.items(), ("۳", "۴"), ("۵", "۶"), strict=True):
         selection = benchmark["selection"][task]
         selected = selection["selected"]
         rows = []
@@ -56,9 +59,10 @@ def build_report(run_dir: Path, report_dir: Path) -> Path:
                         label, model_label, number(metrics["mae"]), number(metrics["rmse"]), number(metrics["r2"]),
                     ])
             coverage.append([title, label, *(ltr(f"{audit[key]:,}") for key in ("raw_rows", "eligible_trips", "examples"))])
-        comparisons.append(
-            f"<h3>{title} · {UNITS[task]}</h3>" + table(["بازه", "مدل", "MAE", "RMSE", "R²"], rows)
-        )
+        comparisons.append(table(
+            f"جدول {test_table}. نتایج {title} ({UNITS[task]})",
+            ["بازه", "مدل", "MAE", "RMSE", "R²"], rows,
+        ))
         for trial in selection["trials"]:
             params = " ".join(ltr(f"{key}={value}") for key, value in trial.items() if key not in ("family", "validation_mae"))
             trials.append([title, ltr(MODELS[trial["family"]]), params, number(trial["validation_mae"])])
@@ -87,9 +91,10 @@ def build_report(run_dir: Path, report_dir: Path) -> Path:
                 subgroup_rows.append([
                     label, ltr(row["value"]), ltr(f'{int(row["examples"]):,}'), number(float(row[selected])),
                 ])
-        subgroups.append(
-            f"<h3>{title} · {UNITS[task]}</h3>" + table(["گروه", "مقدار", "تعداد", "MAE مدل منتخب"], subgroup_rows)
-        )
+        subgroups.append(table(
+            f"جدول {subgroup_table}. خطای {title} در زیرگروه‌ها ({UNITS[task]})",
+            ["گروه", "مقدار", "تعداد", "MAE مدل منتخب"], subgroup_rows,
+        ))
         busiest = sorted((row for row in groups if row["group"] == "zone"),
                          key=lambda row: -int(row["examples"]))[:3]
         high, low = max(busiest, key=lambda row: float(row[selected])), min(busiest, key=lambda row: float(row[selected]))
@@ -137,8 +142,10 @@ def build_report(run_dir: Path, report_dir: Path) -> Path:
     )
     sections = {
         "headline": headline,
-        "coverage_table": table(["مسئله", "بازه", "سفر خام", "سفر واجد شرایط", "نمونهٔ مدل"], coverage),
-        "trial_table": table(["مسئله", "خانواده", "تنظیم", "MAE اعتبارسنجی"], trials),
+        "coverage_table": table("جدول ۱. اندازهٔ دادهٔ هر بازه",
+                                ["مسئله", "بازه", "سفر خام", "سفر واجد شرایط", "نمونهٔ مدل"], coverage),
+        "trial_table": table("جدول ۲. فضای جست‌وجو و خطای اعتبارسنجی",
+                             ["مسئله", "خانواده", "تنظیم", "MAE اعتبارسنجی"], trials),
         "metric_tables": "".join(comparisons),
         "interpretation": "".join(comments),
         "subgroup_tables": "".join(subgroups),
@@ -146,16 +153,16 @@ def build_report(run_dir: Path, report_dir: Path) -> Path:
     }
     for name, rendered in sections.items():
         template = template.replace("{{" + name + "}}", rendered)
-    for name in ("earnings_training_distribution.png", "earnings_training_heatmaps.png"):
-        copy2(run_dir / "earnings" / name, evidence / name)
-    copy2(run_dir / "benchmark.json", evidence / "benchmark.json")
+    for source in (
+        benchmark_path,
+        run_dir / "earnings" / "earnings_training_distribution.png",
+        run_dir / "earnings" / "earnings_training_heatmaps.png",
+        assets_dir / "NotoNaskhArabic.ttf",
+        assets_dir / "NotoNaskhArabic-OFL.txt",
+    ):
+        with io_part.atomic_output_path(evidence / source.name) as staged:
+            copy2(source, staged)
     path = report_dir / "report.html"
-    path.write_text(template, encoding="utf-8")
+    with io_part.atomic_output_path(path) as staged:
+        staged.write_text(template, encoding="utf-8")
     return path
-
-
-if __name__ == "__main__":
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("run_directory", type=Path)
-    args = parser.parse_args()
-    print(build_report(args.run_directory, Path(__file__).resolve().parent))

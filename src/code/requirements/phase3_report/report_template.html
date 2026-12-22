@@ -2,47 +2,50 @@
 <html lang="fa" dir="rtl">
 <head>
 <meta charset="utf-8" />
-<title>فاز ۳ | مدل‌سازی پیش‌بینانه سفرهای نیویورک</title>
+<title>گزارش فاز ۳ تحلیل دادهٔ سفرهای نیویورک</title>
 <style>
-@page { size: A4; margin: 15mm 16mm 16mm; }
+@font-face { font-family: "Noto Naskh Arabic"; src: url("requirements/NotoNaskhArabic.ttf"); font-weight: 400 700; }
+@page { size: A4; margin: 20mm 24mm; }
 * { box-sizing: border-box; }
-body { margin: 0 auto; max-width: 860px; color: #172533; background: white; font: 10pt/1.82 Tahoma, Arial, sans-serif; }
-main { padding: 8mm 4mm; }
+body { margin: 0 auto; max-width: 165mm; color: #111; background: white; font: 11pt/1.48 "Noto Naskh Arabic", serif; }
+main { padding: 16mm 0; }
 h1, h2, h3 { line-height: 1.5; break-after: avoid; }
-h1 { margin: 4px 0 7px; color: #123952; font-size: 24pt; }
-h2 { color: #123952; font-size: 15pt; margin-top: 21px; border-bottom: 1px solid #d6e0e5; padding-bottom: 3px; }
-h3 { color: #145366; font-size: 11pt; margin: 14px 0 4px; }
-p { margin: 6px 0 9px; orphans: 3; widows: 3; }
-.lead { font-size: 11pt; color: #28485e; }
-.key { border-right: 3px solid #278179; padding: 1px 11px 1px 0; margin-top: 10px; }
-table { width: 100%; border-collapse: collapse; margin: 7px 0 11px; font-size: 9pt; }
+h1 { margin: 0 0 2px; font-size: 20pt; }
+h2 { font-size: 13pt; margin: 15px 0 4px; }
+h3 { font-size: 11pt; margin: 12px 0 4px; }
+p { margin: 5px 0 7px; orphans: 3; widows: 3; text-align: justify; }
+.metadata { margin: 0; }
+.equation { text-align: center; }
+hr { border: 0; border-top: 1px solid #555; margin: 5px 0 12px; }
+table { width: 100%; border-collapse: collapse; margin: 5px 0 9px; font-size: 9.5pt; }
+caption { text-align: right; font-weight: bold; margin-bottom: 2px; }
 tr { break-inside: avoid; }
-thead { display: table-header-group; background: #e9f1f3; color: #153950; }
-th, td { padding: 4px 6px; border-bottom: 1px solid #d9e3e7; text-align: right; vertical-align: top; }
-.num, .model { direction: ltr; text-align: center; white-space: nowrap; font-family: Arial, Tahoma, sans-serif; font-variant-numeric: tabular-nums; }
+thead { display: table-header-group; }
+th, td { padding: 3px 6px; border: 1px solid #888; text-align: right; vertical-align: top; }
 code { direction: ltr; unicode-bidi: isolate; font: 9pt Consolas, monospace; }
-bdi { unicode-bidi: isolate; }
+bdi { unicode-bidi: isolate; font-family: "DejaVu Serif", Georgia, serif; }
 figure { margin: 9px 0; break-inside: avoid; }
 img { display: block; max-width: 100%; max-height: 130mm; margin: auto; }
-figcaption { font-size: 9pt; color: #304c5d; }
+figcaption { font-size: 10pt; padding-top: 4px; }
 .section-page { break-before: page; }
 @media print { main { padding: 0; } }
 </style>
 </head>
 <body><main>
 <header>
-<div>پروژهٔ تحلیل داده · داده‌های سفر خودروهای کرایه‌ای نیویورک</div>
-<h1>فاز ۳ | مدل‌سازی و ارزیابی پیش‌بینانه</h1>
-<p class="lead">برآورد زمان انتظار تا سوارشدن و پیش‌بینی نرخ پرداخت راننده در یک ساعت آینده</p>
-<p class="key">{{headline}}</p>
+<h1>گزارش فاز ۳ تحلیل دادهٔ سفرهای <bdi dir="ltr">HVFHV</bdi> نیویورک</h1>
+<p class="metadata">مدل‌سازی پیش‌بینانه و طراحی آزمایش</p>
+<hr />
+<h2>خلاصه زنجیرهٔ تحلیل</h2>
+<p>برآورد زمان انتظار تا سوارشدن و پیش‌بینی نرخ پرداخت راننده در یک ساعت آینده. {{headline}}</p>
 </header>
 
 <section>
 <h2>۱. مسئله و تعریف هدف</h2>
 <p>در مسئلهٔ انتظار، واحد پیش‌بینی یک درخواست سفر است. مدل هنگام ثبت درخواست، فاصله تا زمان سوارشدن را بر حسب دقیقه برآورد می‌کند. در مسئلهٔ زمانی، واحد پیش‌بینی یک ناحیهٔ مبدأ در یک ساعت محلی است. پیش‌بینی در ابتدای ساعت برای سفرهایی انجام می‌شود که سوارشدن آن‌ها در ۶۰ دقیقهٔ بعدی رخ می‌دهد.</p>
-<p>برای هر سفر واجد شرایط، نرخ پرداخت راننده طبق تعریف فاز ۲ محاسبه می‌شود.
-<bdi dir="ltr">q = 60 × driver_pay / (trip_time_minutes + 5)</bdi>.
-پنج دقیقه، فرض ثابت زمان خارج از بخش مسافردار سفر است. در هر ناحیه و ساعت، یک درصد از جرم مشاهدات در هر انتهای توزیع نرخ حذف می‌شود و میانگین ۹۸ درصد میانی هدف را می‌سازد. در مرز برش از وزن کسری استفاده می‌شود. وزن هر سفر نمونه در میانگین یکسان است. ساعت‌های فاقد سفر واجد شرایط هدف مشاهده‌شده ندارند. نرخ حاصل، شاخص پرداخت در سفرهای مشاهده‌شده است.</p>
+<p>برای هر سفر واجد شرایط، نرخ پرداخت راننده طبق تعریف فاز ۲ محاسبه می‌شود.</p>
+<p class="equation"><bdi dir="ltr">q = 60 × driver_pay / (trip_time_minutes + 5)</bdi></p>
+<p>پنج دقیقه، فرض ثابت زمان خارج از بخش مسافردار سفر است. در هر ناحیه و ساعت، یک درصد از جرم مشاهدات در هر انتهای توزیع نرخ حذف می‌شود و میانگین ۹۸ درصد میانی هدف را می‌سازد. در مرز برش از وزن کسری استفاده می‌شود. وزن هر سفر نمونه در میانگین یکسان است. ساعت‌های فاقد سفر واجد شرایط هدف مشاهده‌شده ندارند. نرخ حاصل، شاخص پرداخت در سفرهای مشاهده‌شده است.</p>
 </section>
 
 <section>
@@ -53,7 +56,7 @@ figcaption { font-size: 9pt; color: #304c5d; }
 <p>ورودی انتظار شامل ساعت و دقیقهٔ درخواست، روز هفته، ماه، ارائه‌دهنده و <code>PULocationID</code> است. ناحیهٔ ثبت‌شده جانشین ناحیهٔ درخواستی است و اعتبار این جانشینی در سامانهٔ عملیاتی باید بررسی شود. مبلغ کرایه، ساعت سوارشدن، ناحیهٔ مقصد و پیامدهای سفر از ورودی انتظار حذف شده‌اند. ورودی پیش‌بینی نرخ فقط ناحیهٔ مبدأ و ویژگی‌های تقویمی ساعت هدف است. پرداخت و مدت سفر فقط برای ساخت هدف استفاده می‌شوند. کدگذاری دسته‌ها و پارامترهای مدل از آموزش به دست می‌آیند.</p>
 </section>
 
-<section class="section-page">
+<section>
 <h2>۳. روش‌ها و تنظیم مدل</h2>
 <ul>
 <li><strong>مبنای انتظار:</strong> میانهٔ گذشته بر حسب ناحیه، روز هفته و ساعت. در گروه‌های کم‌نمونه به‌ترتیب از ناحیه و ساعت، ناحیه، ساعت و میانهٔ کل دادهٔ برازش استفاده می‌شود.</li>
@@ -66,7 +69,7 @@ figcaption { font-size: 9pt; color: #304c5d; }
 <p>معیار اصلی <bdi dir="ltr">MAE</bdi> است. <bdi dir="ltr">RMSE</bdi> و <bdi dir="ltr">R²</bdi> نیز برای هر خانواده محاسبه شدند. بازه‌های ۹۵ درصدی با ۸۰۰ بازنمونه‌گیری بلوک روز محلی ساخته شدند. نمونه‌گیری جفت‌شده برای اختلاف مدل منتخب با مبنا به کار رفت. برای بررسی حساسیت به وابستگی روزهای متوالی، همین مقایسه با بلوک هفتهٔ محلی تکرار شد.</p>
 </section>
 
-<section class="section-page">
+<section>
 <h2>۴. نتایج اعتبارسنجی و آزمون</h2>
 {{metric_tables}}
 {{interpretation}}
@@ -78,7 +81,7 @@ figcaption { font-size: 9pt; color: #304c5d; }
 {{subgroup_tables}}
 <h3>محدودیت‌ها و بازتولید</h3>
 <p>داده فقط سفرهای انجام‌شدهٔ موجود در نمونه را پوشش می‌دهد. ساعت‌ناحیه‌های کم‌تردد به نوسان نمونه حساس‌اند و کمینه و بیشینه می‌توانند با یک روز تغییر کنند. نرخ پرداخت به فرض پنج دقیقه و به ثبت زمان سفر وابسته است. ارزیابی گذشته‌نگر زمان انتظار برای استفادهٔ واقعی به بررسی تطابق ناحیهٔ ثبت‌شده با ناحیهٔ درخواست نیاز دارد.</p>
-<p>برای بازتولید با وابستگی‌های پوشهٔ <code>src/code/requirements</code>، دستور <code>python src/code/main.py --phase3</code> را اجرا کنید. فایل <code>benchmark.json</code> در پوشهٔ شواهد گزارش، اعداد این اجرا را ثبت می‌کند. خروجی اجرای کد شامل تنظیم‌ها، مدل‌های ذخیره‌شده، آزمون و خطای زیرگروه‌هاست. فایل <code>report.html</code> نسخهٔ قابل ویرایش این گزارش است.</p>
+<p>برای بازتولید با وابستگی‌های پوشهٔ <code>src/code/requirements</code>، دستور <code>python src/code/main.py</code> را اجرا کنید. فایل <code>benchmark.json</code> در پوشهٔ شواهد گزارش، اعداد این اجرا را ثبت می‌کند. خروجی اجرای کد شامل تنظیم‌ها، مدل‌های ذخیره‌شده، آزمون و خطای زیرگروه‌هاست. فایل <code>report.html</code> نسخهٔ قابل ویرایش این گزارش است.</p>
 </section>
 
 <section class="section-page">

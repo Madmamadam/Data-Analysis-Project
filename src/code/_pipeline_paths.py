@@ -23,7 +23,13 @@ PREEMBEDDING_TRAIN = TEMP_DIR / "preembedding_train.parquet"
 TRIP_COUNTS = TEMP_DIR / "trip_counts_15min.parquet"
 ZONE_SHARES = TEMP_DIR / "zone_trip_shares.csv"
 PHASE3_DIR = TEMP_DIR / "phase3"
+REPORT_DIR = (
+    CODE_DIR.parent.parent / "reports" / "phase3"
+    if CODE_DIR.parent.name == "src"
+    else CODE_DIR / "output" / "phase3"
+)
 
 REQUIREMENTS_DIR = CODE_DIR / "requirements"
 TAXI_ZONE_LOOKUP = REQUIREMENTS_DIR / "taxi_zone_lookup.csv"
 PREEMBEDDING_RULES = REQUIREMENTS_DIR / "preembedding_rules.json"
+REPORT_ASSETS = REQUIREMENTS_DIR / "phase3_report"

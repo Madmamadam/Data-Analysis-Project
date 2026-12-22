@@ -1,11 +1,6 @@
-# PDF renderer dependencies for Python 3.12. Matplotlib supplies the DejaVu fonts.
-reportlab==5.0.0
-arabic-reshaper==3.0.1
-python-bidi==0.6.11
-matplotlib==3.10.3
-
-# The HTML builder uses the standard library. From the project root, run:
-# python reports/phase3/build_report.py src/code/temp_file/phase3
-# python reports/phase3/render_pdf.py
-# Keep the template, benchmark.json, and both earnings PNGs with the report.
-# See src/README.md and src/code/requirements/ for the benchmark environment.
+# To regenerate the report, install src/code/requirements/requirements.txt
+# and run python src/code/main.py from the repository root.
+#
+# Keep the Noto Naskh Arabic font and both earnings PNGs beside the HTML
+# in this requirements folder. The PDF embeds its font and figures.
+# The benchmark snapshot is benchmark.json.

@@ -4,8 +4,8 @@ from datetime import date
 # Reuse valid outputs. Rebuilding an upstream step invalidates downstream reuse.
 support_reuse = True  # Set to False to rebuild all steps from the raw CSV files.
 REUSE_MERGED_PARQUET = True and support_reuse  # Set to False to rebuild the merge from the CSV files.
-REUSE_STANDARDIZED_PARQUET = False and support_reuse  # Set to False to standardize the merge again.
-REUSE_FEATURE_ENGINEERING = False and support_reuse  # Set to False to rebuild features and the interval table.
+REUSE_STANDARDIZED_PARQUET = True and support_reuse  # Set to False to standardize the merge again.
+REUSE_FEATURE_ENGINEERING = True and support_reuse  # Set to False to rebuild features and the interval table.
 REUSE_PREEMBEDDING = True and support_reuse  # Reuse scaled files when the inputs and rules match.
 REUSE_EMBEDDING = True and support_reuse  # Reuse the encoder and embeddings for matching inputs and settings.
 CHUNK_ROWS = 100_000
