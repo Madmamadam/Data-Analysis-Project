@@ -1,0 +1,93 @@
+<!DOCTYPE html>
+<html lang="fa" dir="rtl">
+<head>
+<meta charset="utf-8" />
+<title>گزارش فاز ۳ تحلیل دادهٔ سفرهای نیویورک</title>
+<style>
+@font-face { font-family: "Noto Naskh Arabic"; src: url("requirements/NotoNaskhArabic.ttf"); font-weight: 400 700; }
+@page { size: A4; margin: 20mm 24mm; }
+* { box-sizing: border-box; }
+body { margin: 0 auto; max-width: 165mm; color: #111; background: white; font: 11pt/1.48 "Noto Naskh Arabic", serif; }
+main { padding: 16mm 0; }
+h1, h2, h3 { line-height: 1.5; break-after: avoid; }
+h1 { margin: 0 0 2px; font-size: 20pt; }
+h2 { font-size: 13pt; margin: 15px 0 4px; }
+h3 { font-size: 11pt; margin: 12px 0 4px; }
+p { margin: 5px 0 7px; orphans: 3; widows: 3; text-align: justify; }
+.metadata { margin: 0; }
+.equation { text-align: center; }
+hr { border: 0; border-top: 1px solid #555; margin: 5px 0 12px; }
+table { width: 100%; border-collapse: collapse; margin: 5px 0 9px; font-size: 9.5pt; }
+caption { text-align: right; font-weight: bold; margin-bottom: 2px; }
+tr { break-inside: avoid; }
+thead { display: table-header-group; }
+th, td { padding: 3px 6px; border: 1px solid #888; text-align: right; vertical-align: top; }
+code { direction: ltr; unicode-bidi: isolate; font: 9pt Consolas, monospace; }
+bdi { unicode-bidi: isolate; font-family: "DejaVu Serif", Georgia, serif; }
+figure { margin: 9px 0; break-inside: avoid; }
+img { display: block; max-width: 100%; max-height: 130mm; margin: auto; }
+figcaption { font-size: 10pt; padding-top: 4px; }
+.section-page { break-before: page; }
+@media print { main { padding: 0; } }
+</style>
+</head>
+<body><main>
+<header>
+<h1>گزارش فاز ۳ تحلیل دادهٔ سفرهای <bdi dir="ltr">HVFHV</bdi> نیویورک</h1>
+<p class="metadata">مدل‌سازی پیش‌بینانه و طراحی آزمایش</p>
+<hr />
+<h2>خلاصه زنجیرهٔ تحلیل</h2>
+<p>برآورد زمان انتظار تا سوارشدن و پیش‌بینی نرخ پرداخت راننده در یک ساعت آینده. خطای مطلق میانگین آزمون برای انتظار <bdi dir="ltr">2.483</bdi> دقیقه و برای نرخ پرداخت <bdi dir="ltr">6.977</bdi> دلار بر ساعت بود.</p>
+</header>
+
+<section>
+<h2>۱. مسئله و تعریف هدف</h2>
+<p>در مسئلهٔ انتظار، واحد پیش‌بینی یک درخواست سفر است. مدل هنگام ثبت درخواست، فاصله تا زمان سوارشدن را بر حسب دقیقه برآورد می‌کند. در مسئلهٔ زمانی، واحد پیش‌بینی یک ناحیهٔ مبدأ در یک ساعت محلی است. پیش‌بینی در ابتدای ساعت برای سفرهایی انجام می‌شود که سوارشدن آن‌ها در ۶۰ دقیقهٔ بعدی رخ می‌دهد.</p>
+<p>برای هر سفر واجد شرایط، نرخ پرداخت راننده طبق تعریف فاز ۲ محاسبه می‌شود.</p>
+<p class="equation"><bdi dir="ltr">q = 60 × driver_pay / (trip_time_minutes + 5)</bdi></p>
+<p>پنج دقیقه، فرض ثابت زمان خارج از بخش مسافردار سفر است. در هر ناحیه و ساعت، یک درصد از جرم مشاهدات در هر انتهای توزیع نرخ حذف می‌شود و میانگین ۹۸ درصد میانی هدف را می‌سازد. در مرز برش از وزن کسری استفاده می‌شود. وزن هر سفر نمونه در میانگین یکسان است. ساعت‌های فاقد سفر واجد شرایط هدف مشاهده‌شده ندارند. نرخ حاصل، شاخص پرداخت در سفرهای مشاهده‌شده است.</p>
+</section>
+
+<section>
+<h2>۲. داده، تقسیم زمانی و جلوگیری از نشت</h2>
+<p>منبع، نمونهٔ ماهانهٔ سفرهای <bdi dir="ltr">HVFHV</bdi> از اکتبر ۲۰۲۴ تا سپتامبر ۲۰۲۶ است. مرحلهٔ خام سفرها را بر اساس زمان پیاده‌شدن جدا می‌کند. آموزش پیش از ۱ ژوئن ۲۰۲۶، اعتبارسنجی از ۱ ژوئن تا پایان ژوئیه، و آزمون از ۱ اوت تا پایان سپتامبر است. مرز هر بازه نیمه‌شب به وقت نیویورک در نظر گرفته شد.</p>
+<table><caption>جدول ۱. اندازهٔ دادهٔ هر بازه</caption><thead><tr><th>مسئله</th><th>بازه</th><th>سفر خام</th><th>سفر واجد شرایط</th><th>نمونهٔ مدل</th></tr></thead><tbody><tr><td>انتظار تا سوارشدن</td><td>آموزش</td><td><bdi dir="ltr">10,266,579</bdi></td><td><bdi dir="ltr">10,141,806</bdi></td><td><bdi dir="ltr">10,141,806</bdi></td></tr><tr><td>انتظار تا سوارشدن</td><td>اعتبارسنجی</td><td><bdi dir="ltr">1,042,299</bdi></td><td><bdi dir="ltr">1,029,388</bdi></td><td><bdi dir="ltr">1,029,388</bdi></td></tr><tr><td>انتظار تا سوارشدن</td><td>آزمون</td><td><bdi dir="ltr">1,037,330</bdi></td><td><bdi dir="ltr">1,024,818</bdi></td><td><bdi dir="ltr">1,024,818</bdi></td></tr><tr><td>نرخ پرداخت</td><td>آموزش</td><td><bdi dir="ltr">10,266,579</bdi></td><td><bdi dir="ltr">10,257,229</bdi></td><td><bdi dir="ltr">2,689,932</bdi></td></tr><tr><td>نرخ پرداخت</td><td>اعتبارسنجی</td><td><bdi dir="ltr">1,042,299</bdi></td><td><bdi dir="ltr">1,036,076</bdi></td><td><bdi dir="ltr">273,900</bdi></td></tr><tr><td>نرخ پرداخت</td><td>آزمون</td><td><bdi dir="ltr">1,037,330</bdi></td><td><bdi dir="ltr">1,031,494</bdi></td><td><bdi dir="ltr">272,484</bdi></td></tr></tbody></table>
+<p>برای انتظار، زمان درخواست باید در بازهٔ ارزیابی باشد و ترتیب درخواست، سوارشدن و پیاده‌شدن معتبر باشد. برای پیش‌بینی نرخ، ساعت مبدأ از زمان سوارشدن به دست می‌آید. مدت ثبت‌شده و فاصلهٔ زمانی سوارشدن تا پیاده‌شدن هر دو باید مثبت و حداکثر شش ساعت باشند. در پایان هر بازه، ساعت‌هایی که فرصت کافی برای پایان سفرهای واجد شرایط ندارند کنار گذاشته می‌شوند. ساعت‌های ناموجود یا مبهم ناشی از تغییر ساعت رسمی نیز در کنترل زمان بررسی می‌شوند.</p>
+<p>ورودی انتظار شامل ساعت و دقیقهٔ درخواست، روز هفته، ماه، ارائه‌دهنده و <code>PULocationID</code> است. ناحیهٔ ثبت‌شده جانشین ناحیهٔ درخواستی است و اعتبار این جانشینی در سامانهٔ عملیاتی باید بررسی شود. مبلغ کرایه، ساعت سوارشدن، ناحیهٔ مقصد و پیامدهای سفر از ورودی انتظار حذف شده‌اند. ورودی پیش‌بینی نرخ فقط ناحیهٔ مبدأ و ویژگی‌های تقویمی ساعت هدف است. پرداخت و مدت سفر فقط برای ساخت هدف استفاده می‌شوند. کدگذاری دسته‌ها و پارامترهای مدل از آموزش به دست می‌آیند.</p>
+</section>
+
+<section>
+<h2>۳. روش‌ها و تنظیم مدل</h2>
+<ul>
+<li><strong>مبنای انتظار:</strong> میانهٔ گذشته بر حسب ناحیه، روز هفته و ساعت. در گروه‌های کم‌نمونه به‌ترتیب از ناحیه و ساعت، ناحیه، ساعت و میانهٔ کل دادهٔ برازش استفاده می‌شود.</li>
+<li><strong>مبنای نرخ پرداخت:</strong> میانگین ساعت‌ناحیه‌های سال قبل با ناحیه، ماه و ساعت محلی یکسان. مسیر جایگزین به‌ترتیب میانگین ناحیه و ساعت، ساعت در همهٔ نواحی و میانگین سال قبل است. آستانهٔ پشتیبانی هر گروه ۱۰ مشاهده است.</li>
+<li><strong>رگرسیون خطی <bdi dir="ltr">Ridge</bdi>:</strong> دسته‌ها با کدگذاری تک‌فعال و زمان با مؤلفه‌های تناوبی و هارمونیک دوم ساعت نمایش داده می‌شوند. تابع هدف مجموع مربعات خطا با جریمهٔ مربعی ضرایب است.</li>
+<li><strong>درخت‌های تقویت‌شده:</strong> مدل تقویت گرادیانی هیستوگرامی با زیان مربعات خطا و نرخ یادگیری ۰٫۱. واژگان دسته‌ها روی آموزش تعیین می‌شوند. برای انتظار، یک مدل تکمیلی با همان تنظیمات و با حذف ناحیه برای سنجش سهم ناحیه اجرا شد.</li>
+</ul>
+<p>برای مدل‌های یادگیرنده از یک نمونهٔ یکنواخت و ثابت حداکثر ۳۵۰ هزار ردیفی از هر مجموعهٔ آموزش با بذر ۴۲ استفاده شد. مبنای سال قبل از همهٔ ساعت‌ناحیه‌های آموزشی استفاده می‌کند. برای هر خانواده، تنظیم با کمترین <bdi dir="ltr">MAE</bdi> اعتبارسنجی انتخاب شد و مقایسهٔ خانواده‌ها نیز با همین معیار انجام گرفت. تنظیم‌ها و مدل‌ها پیش از ساخت مجموعهٔ مدل‌سازی آزمون ذخیره شدند.</p>
+<table><caption>جدول ۲. فضای جست‌وجو و خطای اعتبارسنجی</caption><thead><tr><th>مسئله</th><th>خانواده</th><th>تنظیم</th><th>MAE اعتبارسنجی</th></tr></thead><tbody><tr><td>انتظار تا سوارشدن</td><td><bdi dir="ltr">Ridge</bdi></td><td><bdi dir="ltr">alpha=1.0</bdi></td><td><bdi dir="ltr">2.553</bdi></td></tr><tr><td>انتظار تا سوارشدن</td><td><bdi dir="ltr">Ridge</bdi></td><td><bdi dir="ltr">alpha=20.0</bdi></td><td><bdi dir="ltr">2.553</bdi></td></tr><tr><td>انتظار تا سوارشدن</td><td><bdi dir="ltr">Histogram boosting</bdi></td><td><bdi dir="ltr">max_iter=80</bdi> <bdi dir="ltr">max_leaf_nodes=15</bdi></td><td><bdi dir="ltr">2.503</bdi></td></tr><tr><td>انتظار تا سوارشدن</td><td><bdi dir="ltr">Histogram boosting</bdi></td><td><bdi dir="ltr">max_iter=140</bdi> <bdi dir="ltr">max_leaf_nodes=31</bdi></td><td><bdi dir="ltr">2.492</bdi></td></tr><tr><td>نرخ پرداخت</td><td><bdi dir="ltr">Ridge</bdi></td><td><bdi dir="ltr">alpha=1.0</bdi></td><td><bdi dir="ltr">7.106</bdi></td></tr><tr><td>نرخ پرداخت</td><td><bdi dir="ltr">Ridge</bdi></td><td><bdi dir="ltr">alpha=20.0</bdi></td><td><bdi dir="ltr">7.107</bdi></td></tr><tr><td>نرخ پرداخت</td><td><bdi dir="ltr">Histogram boosting</bdi></td><td><bdi dir="ltr">max_iter=80</bdi> <bdi dir="ltr">max_leaf_nodes=15</bdi></td><td><bdi dir="ltr">6.948</bdi></td></tr><tr><td>نرخ پرداخت</td><td><bdi dir="ltr">Histogram boosting</bdi></td><td><bdi dir="ltr">max_iter=140</bdi> <bdi dir="ltr">max_leaf_nodes=31</bdi></td><td><bdi dir="ltr">6.995</bdi></td></tr></tbody></table>
+<p>معیار اصلی <bdi dir="ltr">MAE</bdi> است. <bdi dir="ltr">RMSE</bdi> و <bdi dir="ltr">R²</bdi> نیز برای هر خانواده محاسبه شدند. بازه‌های ۹۵ درصدی با ۸۰۰ بازنمونه‌گیری بلوک روز محلی ساخته شدند. نمونه‌گیری جفت‌شده برای اختلاف مدل منتخب با مبنا به کار رفت. برای بررسی حساسیت به وابستگی روزهای متوالی، همین مقایسه با بلوک هفتهٔ محلی تکرار شد.</p>
+</section>
+
+<section>
+<h2>۴. نتایج اعتبارسنجی و آزمون</h2>
+<table><caption>جدول ۳. نتایج انتظار تا سوارشدن (دقیقه)</caption><thead><tr><th>بازه</th><th>مدل</th><th>MAE</th><th>RMSE</th><th>R²</th></tr></thead><tbody><tr><td>اعتبارسنجی</td><td><bdi dir="ltr">Historical median</bdi></td><td><bdi dir="ltr">2.571</bdi></td><td><bdi dir="ltr">4.296</bdi></td><td><bdi dir="ltr">-0.049</bdi></td></tr><tr><td>اعتبارسنجی</td><td><bdi dir="ltr">Ridge</bdi></td><td><bdi dir="ltr">2.553</bdi></td><td><bdi dir="ltr">4.172</bdi></td><td><bdi dir="ltr">0.011</bdi></td></tr><tr><td>اعتبارسنجی</td><td><strong><bdi dir="ltr">Histogram boosting</bdi></strong></td><td><bdi dir="ltr">2.492</bdi></td><td><bdi dir="ltr">4.087</bdi></td><td><bdi dir="ltr">0.050</bdi></td></tr><tr><td>اعتبارسنجی</td><td><bdi dir="ltr">Boosting without zone</bdi></td><td><bdi dir="ltr">2.591</bdi></td><td><bdi dir="ltr">4.205</bdi></td><td><bdi dir="ltr">-0.005</bdi></td></tr><tr><td>آزمون</td><td><bdi dir="ltr">Historical median</bdi></td><td><bdi dir="ltr">2.545</bdi></td><td><bdi dir="ltr">3.946</bdi></td><td><bdi dir="ltr">-0.037</bdi></td></tr><tr><td>آزمون</td><td><bdi dir="ltr">Ridge</bdi></td><td><bdi dir="ltr">2.537</bdi></td><td><bdi dir="ltr">3.844</bdi></td><td><bdi dir="ltr">0.016</bdi></td></tr><tr><td>آزمون</td><td><strong><bdi dir="ltr">Histogram boosting</bdi></strong></td><td><bdi dir="ltr">2.483</bdi></td><td><bdi dir="ltr">3.793</bdi></td><td><bdi dir="ltr">0.042</bdi></td></tr><tr><td>آزمون</td><td><bdi dir="ltr">Boosting without zone</bdi></td><td><bdi dir="ltr">2.578</bdi></td><td><bdi dir="ltr">3.931</bdi></td><td><bdi dir="ltr">-0.029</bdi></td></tr></tbody></table><table><caption>جدول ۴. نتایج نرخ پرداخت (دلار بر ساعت)</caption><thead><tr><th>بازه</th><th>مدل</th><th>MAE</th><th>RMSE</th><th>R²</th></tr></thead><tbody><tr><td>اعتبارسنجی</td><td><bdi dir="ltr">Prior-year mean</bdi></td><td><bdi dir="ltr">7.182</bdi></td><td><bdi dir="ltr">10.296</bdi></td><td><bdi dir="ltr">0.166</bdi></td></tr><tr><td>اعتبارسنجی</td><td><bdi dir="ltr">Ridge</bdi></td><td><bdi dir="ltr">7.106</bdi></td><td><bdi dir="ltr">10.178</bdi></td><td><bdi dir="ltr">0.185</bdi></td></tr><tr><td>اعتبارسنجی</td><td><strong><bdi dir="ltr">Histogram boosting</bdi></strong></td><td><bdi dir="ltr">6.948</bdi></td><td><bdi dir="ltr">10.029</bdi></td><td><bdi dir="ltr">0.209</bdi></td></tr><tr><td>آزمون</td><td><bdi dir="ltr">Prior-year mean</bdi></td><td><bdi dir="ltr">7.123</bdi></td><td><bdi dir="ltr">10.212</bdi></td><td><bdi dir="ltr">0.173</bdi></td></tr><tr><td>آزمون</td><td><bdi dir="ltr">Ridge</bdi></td><td><bdi dir="ltr">7.121</bdi></td><td><bdi dir="ltr">10.200</bdi></td><td><bdi dir="ltr">0.175</bdi></td></tr><tr><td>آزمون</td><td><strong><bdi dir="ltr">Histogram boosting</bdi></strong></td><td><bdi dir="ltr">6.977</bdi></td><td><bdi dir="ltr">10.023</bdi></td><td><bdi dir="ltr">0.203</bdi></td></tr></tbody></table>
+<p>در انتظار تا سوارشدن، مدل منتخب <bdi dir="ltr">Histogram boosting</bdi> بود. خطای آزمون <bdi dir="ltr">2.483</bdi> دقیقه و بازهٔ روزانهٔ ۹۵ درصدی آن <bdi dir="ltr">[2.434, 2.532]</bdi> بود. این خطا نسبت به مبنا <bdi dir="ltr">0.063</bdi> دقیقه کاهش داشت. بازهٔ اختلاف جفت‌شده با بلوک هفتگی <bdi dir="ltr">[-0.081, -0.045]</bdi> بود. میانگین خطای علامت‌دار <bdi dir="ltr">-0.844</bdi> بود.</p><p>در نرخ پرداخت، مدل منتخب <bdi dir="ltr">Histogram boosting</bdi> بود. خطای آزمون <bdi dir="ltr">6.977</bdi> دلار بر ساعت و بازهٔ روزانهٔ ۹۵ درصدی آن <bdi dir="ltr">[6.893, 7.057]</bdi> بود. این خطا نسبت به مبنا <bdi dir="ltr">0.147</bdi> دلار بر ساعت کاهش داشت. بازهٔ اختلاف جفت‌شده با بلوک هفتگی <bdi dir="ltr">[-0.161, -0.132]</bdi> بود. میانگین خطای علامت‌دار <bdi dir="ltr">-0.633</bdi> بود.</p><p>در آزمون نرخ پرداخت، <bdi dir="ltr">26.1%</bdi> از ساعت‌ناحیه‌ها یک سفر داشتند. برش کسری مقدار چنین گروهی را تغییر نمی‌دهد. نتیجهٔ نرخ به ساعت‌ناحیه‌های دارای سفر واجد شرایط در نمونه مربوط است.</p><p>در مقایسهٔ درخت تقویت‌شده با تنظیم یکسان، افزودن ناحیهٔ ثبت‌شده باعث کاهش <bdi dir="ltr">0.095</bdi> دقیقه‌ای خطای انتظار شد. این مقایسه روی همان نمونه‌های آزمون انجام شد.</p>
+</section>
+
+<section class="section-page">
+<h2>۵. خطا به تفکیک ناحیه و ساعت</h2>
+<p>در هر مسئله، نواحی و ساعت‌ها بر اساس تعداد نمونه انتخاب شدند. گزارش کامل خطا برای همهٔ زیرگروه‌های مشاهده‌شده در خروجی اجرایی ذخیره شده است.</p>
+<table><caption>جدول ۵. خطای انتظار تا سوارشدن در زیرگروه‌ها (دقیقه)</caption><thead><tr><th>گروه</th><th>مقدار</th><th>تعداد</th><th>MAE مدل منتخب</th></tr></thead><tbody><tr><td>ناحیه</td><td><bdi dir="ltr">138</bdi></td><td><bdi dir="ltr">21,588</bdi></td><td><bdi dir="ltr">3.279</bdi></td></tr><tr><td>ناحیه</td><td><bdi dir="ltr">132</bdi></td><td><bdi dir="ltr">18,972</bdi></td><td><bdi dir="ltr">4.253</bdi></td></tr><tr><td>ناحیه</td><td><bdi dir="ltr">61</bdi></td><td><bdi dir="ltr">13,381</bdi></td><td><bdi dir="ltr">2.787</bdi></td></tr><tr><td>ساعت</td><td><bdi dir="ltr">18</bdi></td><td><bdi dir="ltr">59,593</bdi></td><td><bdi dir="ltr">2.493</bdi></td></tr><tr><td>ساعت</td><td><bdi dir="ltr">17</bdi></td><td><bdi dir="ltr">57,454</bdi></td><td><bdi dir="ltr">2.473</bdi></td></tr><tr><td>ساعت</td><td><bdi dir="ltr">19</bdi></td><td><bdi dir="ltr">57,157</bdi></td><td><bdi dir="ltr">2.443</bdi></td></tr></tbody></table><p>در سه ناحیهٔ پرتعداد آزمون انتظار تا سوارشدن، خطا از <bdi dir="ltr">2.787</bdi> در ناحیهٔ <bdi dir="ltr">61</bdi> تا <bdi dir="ltr">4.253</bdi> در ناحیهٔ <bdi dir="ltr">132</bdi> دقیقه تغییر کرد.</p><table><caption>جدول ۶. خطای نرخ پرداخت در زیرگروه‌ها (دلار بر ساعت)</caption><thead><tr><th>گروه</th><th>مقدار</th><th>تعداد</th><th>MAE مدل منتخب</th></tr></thead><tbody><tr><td>ناحیه</td><td><bdi dir="ltr">61</bdi></td><td><bdi dir="ltr">1,448</bdi></td><td><bdi dir="ltr">3.379</bdi></td></tr><tr><td>ناحیه</td><td><bdi dir="ltr">37</bdi></td><td><bdi dir="ltr">1,447</bdi></td><td><bdi dir="ltr">3.772</bdi></td></tr><tr><td>ناحیه</td><td><bdi dir="ltr">79</bdi></td><td><bdi dir="ltr">1,442</bdi></td><td><bdi dir="ltr">5.646</bdi></td></tr><tr><td>ساعت</td><td><bdi dir="ltr">17</bdi></td><td><bdi dir="ltr">12,898</bdi></td><td><bdi dir="ltr">5.422</bdi></td></tr><tr><td>ساعت</td><td><bdi dir="ltr">16</bdi></td><td><bdi dir="ltr">12,895</bdi></td><td><bdi dir="ltr">5.412</bdi></td></tr><tr><td>ساعت</td><td><bdi dir="ltr">14</bdi></td><td><bdi dir="ltr">12,827</bdi></td><td><bdi dir="ltr">5.608</bdi></td></tr><tr><td>تعداد سفر در ساعت‌ناحیه</td><td><bdi dir="ltr">2–5</bdi></td><td><bdi dir="ltr">144,345</bdi></td><td><bdi dir="ltr">6.168</bdi></td></tr><tr><td>تعداد سفر در ساعت‌ناحیه</td><td><bdi dir="ltr">1</bdi></td><td><bdi dir="ltr">71,072</bdi></td><td><bdi dir="ltr">10.871</bdi></td></tr><tr><td>تعداد سفر در ساعت‌ناحیه</td><td><bdi dir="ltr">6+</bdi></td><td><bdi dir="ltr">57,067</bdi></td><td><bdi dir="ltr">4.174</bdi></td></tr></tbody></table><p>در سه ناحیهٔ پرتعداد آزمون نرخ پرداخت، خطا از <bdi dir="ltr">3.379</bdi> در ناحیهٔ <bdi dir="ltr">61</bdi> تا <bdi dir="ltr">5.646</bdi> در ناحیهٔ <bdi dir="ltr">79</bdi> دلار بر ساعت تغییر کرد.</p><p>خطای نرخ در ساعت‌ناحیه‌های تک‌سفر <bdi dir="ltr">10.871</bdi> و در ساعت‌ناحیه‌های دارای دست‌کم شش سفر <bdi dir="ltr">4.174</bdi> دلار بر ساعت بود. پشتیبانی نمونه در تفسیر این اختلاف اهمیت دارد.</p>
+<h3>محدودیت‌ها و بازتولید</h3>
+<p>داده فقط سفرهای انجام‌شدهٔ موجود در نمونه را پوشش می‌دهد. ساعت‌ناحیه‌های کم‌تردد به نوسان نمونه حساس‌اند و کمینه و بیشینه می‌توانند با یک روز تغییر کنند. نرخ پرداخت به فرض پنج دقیقه و به ثبت زمان سفر وابسته است. ارزیابی گذشته‌نگر زمان انتظار برای استفادهٔ واقعی به بررسی تطابق ناحیهٔ ثبت‌شده با ناحیهٔ درخواست نیاز دارد.</p>
+<p>برای بازتولید با وابستگی‌های پوشهٔ <code>src/code/requirements</code>، دستور <code>python src/code/main.py</code> را اجرا کنید. فایل <code>benchmark.json</code> در پوشهٔ شواهد گزارش، اعداد این اجرا را ثبت می‌کند. خروجی اجرای کد شامل تنظیم‌ها، مدل‌های ذخیره‌شده، آزمون و خطای زیرگروه‌هاست. فایل <code>report.html</code> نسخهٔ قابل ویرایش این گزارش است.</p>
+</section>
+
+<section class="section-page">
+<h2>۶. تحلیل اکتشافی نرخ پرداخت</h2>
+<p>برای بررسی یک مکان و زمان، پرترددترین ناحیهٔ آموزشی <bdi dir="ltr">LaGuardia Airport</bdi> (<bdi dir="ltr">138</bdi>) در ساعت <bdi dir="ltr">23:00</bdi> انتخاب شد. در <bdi dir="ltr">605</bdi> ساعت‌ناحیه، میانه <bdi dir="ltr">69.767</bdi> و دامنه از <bdi dir="ltr">38.287</bdi> تا <bdi dir="ltr">100.763</bdi> دلار بر ساعت بود.</p>
+<figure><img src="requirements/earnings_training_distribution.png" alt="توزیع نرخ پرداخت در یک ناحیه و ساعت ثابت" /><figcaption>شکل ۱. توزیع میانگین‌های برش‌خوردهٔ ساعت‌ناحیه در روزهای آموزشی.</figcaption></figure>
+<figure><img src="requirements/earnings_training_heatmaps.png" alt="نقشهٔ کمینه و بیشینهٔ نرخ پرداخت به تفکیک ناحیه و ساعت" /><figcaption>شکل ۲. کمینه و بیشینهٔ ساعت‌ناحیه در روزهای آموزشی برای ۲۴ ناحیهٔ پرتردد. مقیاس رنگ دو طرف مشترک است.</figcaption></figure>
+</section>
+</main></body></html>

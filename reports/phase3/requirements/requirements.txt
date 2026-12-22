@@ -1,0 +1,6 @@
+# To regenerate the report, install src/code/requirements/requirements.txt
+# and run python src/code/main.py from the repository root.
+#
+# Keep the Noto Naskh Arabic font and both earnings PNGs beside the HTML
+# in this requirements folder. The PDF embeds its font and figures.
+# The benchmark snapshot is benchmark.json.

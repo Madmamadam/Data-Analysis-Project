@@ -8,24 +8,24 @@
         "type": "tabs",
         "children": [
           {
-            "id": "6a7ed6e0bdbb18fd",
+            "id": "69c116ef9996d737",
             "type": "leaf",
             "state": {
               "type": "pdf",
               "state": {
-                "file": "phase 1 outputs/phase1.pdf"
+                "file": "reports/phase1-report.pdf"
               },
               "icon": "lucide-file-text",
-              "title": "phase1"
+              "title": "phase1-report"
             }
           },
           {
-            "id": "69c116ef9996d737",
+            "id": "76c64e0438f9442c",
             "type": "leaf",
             "state": {
               "type": "markdown",
               "state": {
-                "file": "phase 3/obsidians/phase3_reportSummary.md",
+                "file": "src/obsidians/phase3_reportSummary.md",
                 "mode": "source",
                 "source": false
               },
@@ -202,33 +202,39 @@
       "obsidian-excalidraw-plugin:New drawing": false
     }
   },
-  "active": "69c116ef9996d737",
+  "active": "76c64e0438f9442c",
   "lastOpenFiles": [
-    "phase 1 outputs/phase1.pdf",
+    "src/code/temp_file/phase3/pdf-render/phase3-review.png",
+    "src/code/temp_file/phase3-portable-z2mxx5gu/code/output/phase3/report.pdf",
+    "src/code/temp_file/phase3-portable-z2mxx5gu/code/output/phase3/tmpdc5v8f2s.part",
+    "src/code/temp_file/phase3-portable-z2mxx5gu/code/output/phase3/requirements/NotoNaskhArabic.ttf",
+    "src/code/temp_file/phase3-portable-z2mxx5gu/code/output/phase3/requirements/NotoNaskhArabic-OFL.txt",
+    "src/code/temp_file/phase3-portable-z2mxx5gu/code/output/phase3/requirements/earnings_training_heatmaps.png",
+    "src/code/temp_file/phase3-portable-z2mxx5gu/code/output/phase3/requirements/earnings_training_distribution.png",
+    "src/code/temp_file/phase3-portable-z2mxx5gu/code/output/phase3/requirements/benchmark.json",
+    "src/code/temp_file/phase3-portable-z2mxx5gu/code/output/phase3/requirements",
+    "src/code/temp_file/phase3-portable-z2mxx5gu/code/output/phase3/report.html",
+    "src/code/temp_file/phase3-portable-z2mxx5gu/code/output/phase3",
+    "src/code/temp_file/phase3-portable-z2mxx5gu/code/output",
+    "src/code/temp_file/phase3-portable-z2mxx5gu/code/temp_file/phase3/benchmark.json",
+    "src/code/temp_file/phase3-portable-z2mxx5gu/code/temp_file/phase3/earnings/earnings_training_distribution.png",
+    "src/code/temp_file/phase3-portable-z2mxx5gu/code/temp_file/phase3/earnings/earnings_training_heatmaps.png",
+    "src/code/temp_file/phase3/pdf-render/phase3-final-05.png",
+    "src/code/temp_file/phase3/pdf-render/phase3-final-04.png",
+    "src/code/temp_file/phase3/pdf-render/phase3-final-03.png",
+    "src/code/temp_file/phase3/pdf-render/phase3-final-02.png",
+    "src/code/temp_file/phase3/pdf-render/phase3-final-01.png",
+    "src/code/temp_file/phase3/pdf-render/phase3-style-overview.png",
+    "src/obsidians/phase3_reportSummary.md",
     "phase 3/obsidians/phase3_reportSummary.md",
+    "src/obsidians/phase3_dataAnalysis.excalidraw.md",
+    "src/README.md",
+    "src/AGENT_CRITICS.md",
+    "phase 3/README.md",
     "phase 2/obsidians/phase2_reportSummary.md",
-    "phase 3/obsidians/pickup_wait_times.png",
     "phase 3/obsidians/phase3_dataAnalysis.excalidraw.md",
     "phase 2/obsidians/phase2_dataAnalysis.excalidraw.md",
     "phase 2/AGENT_CRITICS.md",
-    "phase 2/tmp83bn4pax/copy/tmpg344yi39.part",
-    "phase 2/tmp83bn4pax/copy",
-    "phase 2/tmp83bn4pax/output/clustering_k_selection.png",
-    "phase 2/tmp83bn4pax/runs/run-78711b26391b4bc9bb72b5f87f3c97d9/silhouette_scores.png",
-    "phase 2/tmp83bn4pax/runs/run-78711b26391b4bc9bb72b5f87f3c97d9/cluster_model.joblib",
-    "phase 2/tmp83bn4pax/runs/run-78711b26391b4bc9bb72b5f87f3c97d9/cluster_assignments.parquet",
-    "phase 2/tmp83bn4pax/runs/run-78711b26391b4bc9bb72b5f87f3c97d9",
-    "phase 2/tmp83bn4pax/output/tmp27u0h8jb.part",
-    "phase 2/tmp83bn4pax/output",
-    "phase 2/code/output/clustering_k_selection.png",
-    "phase 2/tmp83bn4pax/runs",
-    "phase 2/tmp83bn4pax/full.parquet",
-    "phase 2/code/temp_file/pca-test-w44a8neq/preembedding.png",
-    "phase 2/code/temp_file/pca-test-w44a8neq/embeddings.png",
-    "phase 2/code/output/training_clusters_pca.png",
-    "phase 2/code/temp_file/clustering/run-99f62c5d0e9048c0b7ed4c2d58c85ef4/silhouette_scores.png",
-    "phase 2/tmpyd2gja8y/runs/run-563c48d416914f19ac3c583294fc82eb/silhouette_scores.png",
-    "phase 2/tmpnjk9z87x/cli/run-9c305b22ca4d466dba1caa63421d39ad/silhouette_scores.png",
     "phase 2/README.md",
     "obsidians/phase2_dataAnalysis.excalidraw.md",
     "README.md",
