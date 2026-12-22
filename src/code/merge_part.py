@@ -1,6 +1,5 @@
 # Version 2.0
 from contextlib import ExitStack
-from datetime import date
 from pathlib import Path
 from shutil import copyfile
 
@@ -45,12 +44,14 @@ def _inputs_match(
 
 
 def merge_csvs(
-    raw_dir: Path, merged_path: Path, reuse_existing: bool, *, legacy_path: Path | None = None,
+    csv_2024: Path, csv_2025: Path, csv_2026: Path, merged_path: Path, *, legacy_path: Path | None = None,
 ) -> Path:
     """Write the original CSV values to one Parquet, or reuse the existing merge."""
-    sources = {name: raw_dir / name for name in config.INPUT_FILES}
+    sources = {path.name: path for path in (csv_2024, csv_2025, csv_2026)}
+    if len(sources) != 3 or merged_path.resolve() in {path.resolve() for path in sources.values()}:
+        raise ValueError("Choose three distinct input CSV names and a separate output Parquet.")
     input_order = b"\0".join(name.encode("utf-8") for name in sources)
-    if reuse_existing:
+    if config.REUSE_MERGED_PARQUET:
         metadata = io_part.cached_parquet_metadata(merged_path)
         if metadata is not None and _inputs_match(sources, merged_path, metadata, input_order):
             print_status(f"Reusing merged Parquet: {merged_path}")
@@ -69,7 +70,7 @@ def merge_csvs(
     signatures = {_input_key(name): io_part.file_signature(path) for name, path in sources.items()}
     headers = {name: io_part.read_csv_header(path) for name, path in sources.items()}
     # Use the 2025 column order first and append only new column names.
-    columns = headers[config.INPUT_2025] + headers[config.INPUT_2024] + headers[config.INPUT_2026]
+    columns = headers[csv_2025.name] + headers[csv_2024.name] + headers[csv_2026.name]
     columns = list(dict.fromkeys(columns))
     schema = pa.schema([(name, pa.string()) for name in columns])
 
@@ -84,7 +85,7 @@ def merge_csvs(
                         aligned, schema=schema, preserve_index=False
                     )
                     writer.write_table(table)
-                    if name == config.INPUT_2024:
+                    if name == csv_2024.name:
                         rows_from_2024 += len(chunk)
         # The 2024 rows come first. Record their count in the footer for standardization.
         if any(signatures[_input_key(name)] != io_part.file_signature(path) for name, path in sources.items()):
@@ -99,32 +100,33 @@ def merge_csvs(
 
 
 def split_merged(
-    paths: dict[str, Path], validation_start: date, test_start: date, *, reuse_existing: bool,
-) -> None:
+    merged_path: Path, *, train_path: Path, validation_path: Path, test_path: Path,
+) -> dict[str, Path]:
     """Partition the raw merge by local trip completion time in original row order."""
+    validation_start, test_start = config.VALIDATION_START, config.TEST_START
     if validation_start >= test_start:
         raise ValueError("The validation start date must precede the test start date.")
-    if len({paths[split].resolve() for split in config.SPLITS}) != len(config.SPLITS):
+    paths = {"train": train_path, "validation": validation_path, "test": test_path}
+    if len({path.resolve() for path in (merged_path, *paths.values())}) != 4:
         raise ValueError("Choose distinct paths for the merged Parquets.")
 
-    merged_path = paths["all"]
     signature = io_part.file_signature(merged_path)
     shared = {
         MERGED_ALL_INPUT_METADATA: signature,
         VALIDATION_START_METADATA: validation_start.isoformat().encode("ascii"),
         TEST_START_METADATA: test_start.isoformat().encode("ascii"),
     }
-    metadata = {split: {**shared, SPLIT_METADATA: split.encode("ascii")} for split in config.PARTITIONS}
-    if reuse_existing:
-        cached = {split: io_part.cached_parquet_metadata(paths[split]) or {} for split in config.PARTITIONS}
+    metadata = {split: {**shared, SPLIT_METADATA: split.encode("ascii")} for split in paths}
+    if config.REUSE_MERGED_PARQUET:
+        cached = {split: io_part.cached_parquet_metadata(path) or {} for split, path in paths.items()}
         if all(all(cached[split].get(key) == value for key, value in values.items())
                for split, values in metadata.items()):
             print_status(f"Reusing train, validation, and test splits for {merged_path}")
-            return
+            return paths
 
     validation_cutoff, test_cutoff = pd.Timestamp(validation_start), pd.Timestamp(test_start)
-    counts = dict.fromkeys(config.PARTITIONS, 0)
-    rows_from_2024 = dict.fromkeys(config.PARTITIONS, 0)
+    counts = dict.fromkeys(paths, 0)
+    rows_from_2024 = dict.fromkeys(paths, 0)
     with pq.ParquetFile(merged_path) as merged, ExitStack() as stack:
         leading_2024 = int((merged.metadata.metadata or {}).get(config.ROWS_2024_METADATA, b"0"))
         writers = {
@@ -156,3 +158,4 @@ def split_merged(
         print_status(f"Saved {count:,} {split} trips to {paths[split]}")
     if unassigned:
         print_status(f"Kept {unassigned:,} trips with invalid or missing drop-off times in {merged_path} only")
+    return paths

@@ -218,13 +218,13 @@ def _standardize_batch(batch: pa.RecordBatch, rows_from_2024: int = 0) -> pa.Rec
     return pa.RecordBatch.from_arrays(arrays, names=names)
 
 
-def standardize_parquet(merged_path: Path, working_path: Path, *, reuse_existing: bool = False) -> Path:
+def standardize_parquet(merged_path: Path, working_path: Path) -> Path:
     """Write a standardized Parquet or reuse one from the current raw merge."""
     if merged_path.resolve() == working_path.resolve():
         raise ValueError("Choose different paths for the merged and standardized Parquet.")
 
     merged_signature = io_part.file_signature(merged_path)
-    if reuse_existing:
+    if config.REUSE_STANDARDIZED_PARQUET:
         cached = io_part.cached_parquet_metadata(working_path) or {}
         if (
             cached.get(STANDARDIZED_METADATA) == STANDARDIZATION_VERSION

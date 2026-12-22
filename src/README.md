@@ -6,7 +6,7 @@ Phase 3 uses sampled New York City for-hire trip records to study two prediction
 
 The pipeline prepares trip records for training and evaluation. It puts completed trips into chronological splits using local drop-off time. Training ends before June 1, 2026, validation runs through July 31, and test starts August 1. Both cutoffs are in `code/config.py`. Trips without a valid drop-off time stay in the full dataset.
 
-Merge, standardization, feature engineering, and preembedding each write `_all`, `_train`, `_validation`, and `_test` Parquets. Zone shares and preembedding scales are fitted on training data. The main entry point returns `preembedding_test.parquet` for downstream use. The standalone encoder and clustering scripts are available, and both prediction models still need to be implemented.
+The merge and split write `merged_all.parquet` and the three raw splits. `main.py` then sends `merged_train.parquet` through standardization, feature engineering, and preembedding. It returns `preembedding_train.parquet`. Validation and test finish at the raw split stage. Zone shares, interval counts, and preembedding scales use the training split.
 
 ## Prediction inputs
 
@@ -22,6 +22,6 @@ python -m pip install -r .\code\requirements\requirements.txt
 python .\code\main.py
 ```
 
-Run `code/embedding_step.py` to train the encoder and `code/clustring_step.py` to cluster trips.
+The standalone encoder and clustering scripts accept dataset paths on the command line. Use `--help` for their arguments. Both prediction models still need to be implemented.
 
-To move the pipeline, copy `code` with its `requirements` and `raw_data` or `raw_datas` subfolders. `code/config.py` lists the three required CSV filenames. Outputs go to `code/temp_file`. See [the agent guide](AGENT_GUIDE.txt) for data and evaluation constraints.
+To move the pipeline, copy `code` with its `requirements` and `raw_data` or `raw_datas` subfolders. `code/_pipeline_paths.py` lists the required CSV filenames and defaults. Outputs go to `code/temp_file`. To process another split, wire its input and output paths explicitly in `main.py` using the fitted training parameters. See [the agent guide](AGENT_GUIDE.txt) for the call sequence and evaluation constraints.

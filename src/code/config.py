@@ -1,6 +1,5 @@
 from dataclasses import dataclass
 from datetime import date
-from pathlib import Path
 
 # Reuse valid outputs. Rebuilding an upstream step invalidates downstream reuse.
 support_reuse = True  # Set to False to rebuild all steps from the raw CSV files.
@@ -13,32 +12,8 @@ CHUNK_ROWS = 100_000
 ROWS_2024_METADATA = b"tlc_rows_from_2024"
 EMBEDDING_ENCODER_HASH = b"tlc_embedding_encoder_sha256"
 
-CODE_DIR = Path(__file__).resolve().parent
-RAW_DIR = CODE_DIR / "raw_datas"
-if not RAW_DIR.is_dir():
-    RAW_DIR = CODE_DIR / "raw_data"
-TEMP_DIR = CODE_DIR / "temp_file"
-# Official NYC TLC taxi-zone lookup bundled for portable OD analysis.
-TAXI_ZONE_LOOKUP = CODE_DIR / "requirements" / "taxi_zone_lookup.csv"
-PREEMBEDDING_RULES = CODE_DIR / "requirements" / "preembedding_rules.json"
 VALIDATION_START = date(2026, 6, 1)
 TEST_START = date(2026, 8, 1)
-PARTITIONS = ("train", "validation", "test")
-SPLITS = ("all", *PARTITIONS)
-MERGED_PARQUETS = {split: TEMP_DIR / f"merged_{split}.parquet" for split in SPLITS}
-STANDARDIZED_PARQUETS = {split: TEMP_DIR / f"standardized_{split}.parquet" for split in SPLITS}
-WORKING_PARQUETS = {split: TEMP_DIR / f"working_{split}.parquet" for split in SPLITS}
-PREEMBEDDING_PARQUETS = {split: TEMP_DIR / f"preembedding_{split}.parquet" for split in SPLITS}
-LEGACY_MERGED_PARQUET = TEMP_DIR / "merged.parquet"
-MERGED_PARQUET = MERGED_PARQUETS["all"]
-PREEMBEDDING_PARQUET = PREEMBEDDING_PARQUETS["all"]
-PREEMBEDDING_TRAINING_PARQUET = PREEMBEDDING_PARQUETS["train"]
-TRIP_COUNTS_PARQUET = TEMP_DIR / "trip_counts_15min.parquet"
-ZONE_SHARES_CSV = TEMP_DIR / "zone_trip_shares.csv"
-EMBEDDING_OUTPUT_DIR = TEMP_DIR / "embedding"
-CLUSTER_ENCODER_PATH = CODE_DIR / "requirements" / "encoder.pt"
-CLUSTER_OUTPUT_DIR = TEMP_DIR / "clustering"
-CLUSTER_K_SELECTION_PLOT = CODE_DIR / "output" / "clustering_k_selection.png"
 
 
 @dataclass(frozen=True)
@@ -86,8 +61,3 @@ class ClusteringSettings:
 
 
 CLUSTERING = ClusteringSettings()
-
-INPUT_2024 = "hvfhv_2024_oct-dec_2p5pct.csv"
-INPUT_2025 = "hvfhv_2025_2p5pct.csv"
-INPUT_2026 = "hvfhv_2026_jan-sep_2p5pct.csv"
-INPUT_FILES = (INPUT_2024, INPUT_2025, INPUT_2026)

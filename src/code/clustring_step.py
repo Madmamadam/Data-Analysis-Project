@@ -248,8 +248,8 @@ def run_clustering(
     full_path: Path,
     *,
     encoder: Encoder | None = None,
-    output_dir: Path = config.CLUSTER_OUTPUT_DIR,
-    plot_output: Path = config.CLUSTER_K_SELECTION_PLOT,
+    output_dir: Path,
+    plot_output: Path,
     settings: config.ClusteringSettings = config.CLUSTERING,
 ) -> Path:
     """Cluster saved embeddings or encode both Parquets with the supplied frozen encoder."""
@@ -316,27 +316,26 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--training", type=Path, help="Training Parquet")
     parser.add_argument("--full", type=Path, help="Full Parquet")
-    mode = parser.add_mutually_exclusive_group()
+    mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument("--encoder", type=Path, help="Pretrained TorchScript encoder path")
     mode.add_argument("--embeddings", action="store_true", help="Use precomputed embeddings in both Parquets")
     mode.add_argument("--plot-from-assignments", type=Path, help="Plot scores saved in a clustering assignments Parquet")
-    parser.add_argument("--output-dir", type=Path, help="Parent for clustering runs or the regenerated plot")
+    parser.add_argument("--output-dir", type=Path, required=True, help="Parent for clustering runs or the regenerated plot")
     args = parser.parse_args()
+    plot_output = args.output_dir / "clustering_k_selection.png"
     if args.plot_from_assignments is not None:
-        plot_output = config.CLUSTER_K_SELECTION_PLOT
-        if args.output_dir is not None:
-            plot_output = args.output_dir / plot_output.name
         plot_saved_k_selection(args.plot_from_assignments, plot_output)
         return
-    if args.embeddings and (args.training is None or args.full is None):
-        parser.error("--embeddings requires both --training and --full Parquets")
+    if args.training is None or args.full is None:
+        parser.error("Clustering requires both --training and --full Parquets.")
 
-    encoder = None if args.embeddings else load_encoder(args.encoder or config.CLUSTER_ENCODER_PATH)
+    encoder = None if args.embeddings else load_encoder(args.encoder)
     run_clustering(
-        args.training or config.PREEMBEDDING_TRAINING_PARQUET,
-        args.full or config.PREEMBEDDING_PARQUET,
+        args.training,
+        args.full,
         encoder=encoder,
-        output_dir=args.output_dir or config.CLUSTER_OUTPUT_DIR,
+        output_dir=args.output_dir,
+        plot_output=plot_output,
     )
 
 

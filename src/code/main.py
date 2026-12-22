@@ -1,6 +1,6 @@
 from pathlib import Path
 
-import config
+import _pipeline_paths as paths
 import embedding_step
 import feature_engineering_step
 import merge_part
@@ -8,33 +8,23 @@ import standardize_part
 
 
 def main() -> Path:
-    """Prepare all four datasets and return the test input for the next stage."""
-    merge_part.merge_csvs(
-        config.RAW_DIR, config.MERGED_PARQUETS["all"], config.REUSE_MERGED_PARQUET,
-        legacy_path=config.LEGACY_MERGED_PARQUET,
+    """Split the raw trips and return the prepared training dataset."""
+    merged = merge_part.merge_csvs(
+        paths.CSV_2024, paths.CSV_2025, paths.CSV_2026, paths.MERGED_ALL, legacy_path=paths.LEGACY_MERGED,
     )
-    merge_part.split_merged(
-        config.MERGED_PARQUETS, config.VALIDATION_START, config.TEST_START,
-        reuse_existing=config.REUSE_MERGED_PARQUET,
+    splits = merge_part.split_merged(
+        merged, train_path=paths.MERGED_TRAIN, validation_path=paths.MERGED_VALIDATION, test_path=paths.MERGED_TEST,
     )
-    for split in config.SPLITS:
-        standardize_part.standardize_parquet(
-            config.MERGED_PARQUETS[split], config.STANDARDIZED_PARQUETS[split],
-            reuse_existing=config.REUSE_STANDARDIZED_PARQUET,
-        )
+    train = splits["train"]
+    standardized = standardize_part.standardize_parquet(train, paths.STANDARDIZED_TRAIN)
     features = feature_engineering_step.add_features(
-        config.STANDARDIZED_PARQUETS, config.MERGED_PARQUETS, config.WORKING_PARQUETS,
-        interval_path=config.TRIP_COUNTS_PARQUET,
-        zone_lookup_path=config.TAXI_ZONE_LOOKUP,
-        zone_shares_path=config.ZONE_SHARES_CSV,
-        reuse_existing=config.REUSE_FEATURE_ENGINEERING,
+        standardized, train, paths.WORKING_TRAIN,
+        interval_path=paths.TRIP_COUNTS,
+        zone_lookup_path=paths.TAXI_ZONE_LOOKUP,
+        zone_shares_path=paths.ZONE_SHARES,
     )
-    preembedding = embedding_step.prepare_preembedding(
-        features, config.PREEMBEDDING_PARQUETS,
-        rules_path=config.PREEMBEDDING_RULES,
-        reuse_existing=config.REUSE_PREEMBEDDING,
-    )
-    return preembedding["test"]
+    fitted = embedding_step.fit_preembedding(features, paths.PREEMBEDDING_RULES)
+    return embedding_step.prepare_preembedding(features, paths.PREEMBEDDING_TRAIN, fitted)
 
 
 if __name__ == "__main__":

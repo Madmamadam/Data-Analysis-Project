@@ -1,13 +1,14 @@
 # Version 2.0
 """Plot pickup volume, pickup waits, license shares, and origin–destination flows.
 
-Run this module after main.py to save the plots in output/. The heatmaps use
+Run this module after main.py with the desired output directory. The heatmaps use
 all sampled trips as their denominator. The license charts show the individual
 and combined shares of HV0003 and HV0005 in each pickup month.
 The trip-volume heatmap uses the sample weights from merged_all.parquet.
 Lyft and combined provider plots use the original license codes in merged_all.parquet.
 """
 
+import argparse
 from pathlib import Path
 
 from matplotlib.colors import LogNorm, Normalize
@@ -90,8 +91,8 @@ def calculate_pickup_waits(frame: pd.DataFrame, *, include_total: bool = False) 
 
 
 def plot_pickup_waits(
-    working_path: Path = config.MERGED_PARQUET,
-    output_path: Path = config.CODE_DIR / "output" / "pickup_wait_times.png",
+    working_path: Path,
+    output_path: Path,
     *,
     total_output_path: Path | None = None,
 ) -> Path:
@@ -199,8 +200,8 @@ def _save_wait_density(
 
 
 def plot_average_trips_by_pickup_hour(
-    working_path: Path = config.MERGED_PARQUET,
-    output_path: Path = config.CODE_DIR / "output" / "average_trips_by_pickup_hour.png",
+    working_path: Path,
+    output_path: Path,
 ) -> Path:
     """Plot sampled trips by local pickup hour, averaged over calendar days."""
     date_parts = ["year", "month", "day"]
@@ -304,8 +305,8 @@ def _iter_license_trips(
 
 
 def plot_hv0005_monthly_share(
-    working_path: Path = config.MERGED_PARQUET,
-    output_path: Path = config.CODE_DIR / "output" / "hv0005_monthly_share.png",
+    working_path: Path,
+    output_path: Path,
 ) -> Path:
     """Plot the percentage of sampled trips with HV0005 (Lyft) by pickup month."""
     return plot_license_monthly_share("HV0005", working_path, output_path)
@@ -313,17 +314,15 @@ def plot_hv0005_monthly_share(
 
 def plot_license_monthly_share(
     license_code: str | tuple[str, ...],
-    working_path: Path | None = None,
-    output_path: Path | None = None,
+    working_path: Path,
+    output_path: Path,
 ) -> Path:
-    """Plot monthly shares using the raw merge by default."""
+    """Plot monthly shares using the supplied trip data."""
     license_codes = (license_code,) if isinstance(license_code, str) else license_code
     if not license_codes:
         raise ValueError("Provide at least one license code.")
     license_label = " + ".join(license_codes)
 
-    if working_path is None:
-        working_path = config.MERGED_PARQUET
     year, month = PICKUP_YEAR, PICKUP_MONTH
     batch_counts = []
     trip_count = 0
@@ -372,9 +371,6 @@ def plot_license_monthly_share(
         coverage += f"  |  {missing_month:,} trips missing a pickup month"
     figure.text(0.11, 0.055, coverage, fontsize=9, color="#475569")
 
-    if output_path is None:
-        license_filename = "_".join(code.lower() for code in license_codes)
-        output_path = config.CODE_DIR / "output" / f"{license_filename}_monthly_share.png"
     output_path.parent.mkdir(parents=True, exist_ok=True)
     figure.savefig(output_path, dpi=180)
     print_status(f"Saved {license_label} monthly share plot to {output_path}")
@@ -401,8 +397,8 @@ def _load_od_location_groups(zone_lookup_path: Path) -> pd.Series:
 
 
 def calculate_lyft_od_shares(
-    working_path: Path = config.MERGED_PARQUET,
-    zone_lookup_path: Path = config.TAXI_ZONE_LOOKUP,
+    working_path: Path,
+    zone_lookup_path: Path,
 ) -> tuple[pd.DataFrame, pd.DataFrame, int, int]:
     """Return full-period Lyft shares and monthly share ranges by OD group."""
     location_groups = _load_od_location_groups(zone_lookup_path)
@@ -443,10 +439,10 @@ def calculate_lyft_od_shares(
 
 
 def plot_lyft_od_shares(
-    working_path: Path = config.MERGED_PARQUET,
-    zone_lookup_path: Path = config.TAXI_ZONE_LOOKUP,
-    output_path: Path = config.CODE_DIR / "output" / "lyft_od_share.png",
-    range_output_path: Path = config.CODE_DIR / "output" / "lyft_od_monthly_share_range.png",
+    working_path: Path,
+    zone_lookup_path: Path,
+    output_path: Path,
+    range_output_path: Path,
 ) -> tuple[Path, Path]:
     """Plot Lyft share by OD group and its max-minus-min monthly variation."""
     if output_path.resolve() == range_output_path.resolve():
@@ -549,9 +545,9 @@ def _compact_trip_count(value: float) -> str:
 
 
 def plot_origin_destination_flows(
-    merged_path: Path = config.MERGED_PARQUET,
-    zone_lookup_path: Path = config.TAXI_ZONE_LOOKUP,
-    output_path: Path = config.CODE_DIR / "output" / "origin_destination_flows.png",
+    merged_path: Path,
+    zone_lookup_path: Path,
+    output_path: Path,
 ) -> Path:
     """Plot all-hours estimated trip volumes using the merged sample weights."""
     location_groups = _load_od_location_groups(zone_lookup_path)
@@ -640,12 +636,21 @@ def plot_origin_destination_flows(
     return output_path
 
 
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--merged", type=Path, required=True, help="Raw trips Parquet")
+    parser.add_argument("--zone-lookup", type=Path, required=True, help="Taxi-zone lookup CSV")
+    parser.add_argument("--output-dir", type=Path, required=True, help="Destination for the plots")
+    args = parser.parse_args()
+    merged, zones, output = args.merged, args.zone_lookup, args.output_dir
+    plot_average_trips_by_pickup_hour(merged, output / "average_trips_by_pickup_hour.png")
+    plot_pickup_waits(merged, output / "pickup_wait_times.png", total_output_path=output / "request_to_pickup_wait.png")
+    plot_license_monthly_share(UBER_LICENSE, merged, output / "hv0003_monthly_share.png")
+    plot_hv0005_monthly_share(merged, output / "hv0005_monthly_share.png")
+    plot_license_monthly_share((UBER_LICENSE, "HV0005"), merged, output / "hv0003_hv0005_monthly_share.png")
+    plot_lyft_od_shares(merged, zones, output / "lyft_od_share.png", output / "lyft_od_monthly_share_range.png")
+    plot_origin_destination_flows(merged, zones, output / "origin_destination_flows.png")
+
+
 if __name__ == "__main__":
-    plot_average_trips_by_pickup_hour()
-    plot_pickup_waits(total_output_path=config.CODE_DIR / "output" / "request_to_pickup_wait.png")
-    plot_license_monthly_share(UBER_LICENSE)
-    plot_hv0005_monthly_share()
-    plot_license_monthly_share((UBER_LICENSE, "HV0005"))
-    plot_lyft_od_shares()
-    if config.MERGED_PARQUET.is_file():
-        plot_origin_destination_flows()
+    main()

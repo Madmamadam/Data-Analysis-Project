@@ -22,8 +22,6 @@ from feature_engineering_step import LEGACY_VALIDATION_START_METADATA, _paired_b
 from merge_part import MERGED_ALL_INPUT_METADATA, VALIDATION_START_METADATA
 from standardize_part import DROPOFF_TIMESTAMP, PICKUP_TIMESTAMP, raw_timestamps
 
-DEFAULT_TRAINING = config.EMBEDDING_OUTPUT_DIR / "embeddings_training.parquet"
-DEFAULT_OUTPUT = config.CODE_DIR / "output" / "training_clusters_pca.png"
 DEFAULT_MAX_POINTS = 100_000
 
 
@@ -110,21 +108,16 @@ def _matches_signature(actual: bytes, recorded: bytes | None) -> bool:
 
 def plot_training_clusters(
     assignments_path: Path,
-    training_path: Path = DEFAULT_TRAINING,
-    merged_path: Path | None = None,
+    training_path: Path,
+    merged_path: Path,
     *,
     encoder_path: Path | None = None,
     max_points: int = DEFAULT_MAX_POINTS,
-    output_path: Path = DEFAULT_OUTPUT,
+    output_path: Path,
 ) -> Path:
     """Fit PCA on all training embeddings and save a scatter plot of their cluster labels."""
     if max_points < 0:
         raise ValueError("The point limit must be nonnegative. Use zero to plot every row.")
-    if merged_path is None:
-        metadata = io_part.cached_parquet_metadata(training_path) or {}
-        merged_path = config.MERGED_PARQUET
-        if LEGACY_VALIDATION_START_METADATA in metadata and config.LEGACY_MERGED_PARQUET.is_file():
-            merged_path = config.LEGACY_MERGED_PARQUET
     inputs = [assignments_path, training_path, merged_path]
     if encoder_path is not None:
         inputs.append(encoder_path)
@@ -185,23 +178,16 @@ def plot_training_clusters(
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--assignments", type=Path, help="Clustering assignments Parquet (default: latest completed run)")
-    parser.add_argument("--training", type=Path, help="Training Parquet used by that clustering run")
-    parser.add_argument("--merged", type=Path, help="Raw merge used to select training rows")
+    parser.add_argument("--assignments", type=Path, required=True, help="Clustering assignments Parquet")
+    parser.add_argument("--training", type=Path, required=True, help="Training Parquet used by that clustering run")
+    parser.add_argument("--merged", type=Path, required=True, help="Raw merge used to select training rows")
     parser.add_argument("--encoder", type=Path, help="TorchScript encoder used by a preembedding clustering run")
     parser.add_argument("--max-points", type=int, default=DEFAULT_MAX_POINTS, help="Maximum plotted points (0 for all)")
-    parser.add_argument("--output", type=Path, default=DEFAULT_OUTPUT, help="Destination PNG path")
+    parser.add_argument("--output", type=Path, required=True, help="Destination PNG path")
     args = parser.parse_args()
-    assignments = args.assignments
-    if assignments is None:
-        runs = config.CLUSTER_OUTPUT_DIR.glob("run-*/cluster_assignments.parquet")
-        assignments = max(runs, key=lambda path: (path.stat().st_mtime_ns, path.parent.name), default=None)
-    if assignments is None:
-        parser.error("No completed clustering run found. Run clustring_step.py or provide --assignments.")
-    default_training = config.PREEMBEDDING_TRAINING_PARQUET if args.encoder else DEFAULT_TRAINING
     try:
         plot_training_clusters(
-            assignments, args.training or default_training, args.merged,
+            args.assignments, args.training, args.merged,
             encoder_path=args.encoder, max_points=args.max_points, output_path=args.output,
         )
     except (ValueError, FileNotFoundError) as exc:

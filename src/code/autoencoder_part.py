@@ -261,13 +261,11 @@ def train_and_embed(
     merged_path: Path,
     *,
     validation_path: Path | None = None,
-    output_dir: Path | None = None,
+    output_dir: Path,
     settings: config.EmbeddingSettings = config.EMBEDDING,
-    reuse_existing: bool = config.REUSE_EMBEDDING,
 ) -> tuple[Path, Path]:
     """Train from preembedding Parquets and return the full and training embedding paths."""
     _validate_settings(settings)
-    output_dir = output_dir or full_path.parent / config.EMBEDDING_OUTPUT_DIR.name
     encoder_path = output_dir / "encoder.pt"
     full_output = output_dir / "embeddings.parquet"
     training_output = output_dir / "embeddings_training.parquet"
@@ -283,7 +281,7 @@ def train_and_embed(
         b"tlc_embedding_inputs": json.dumps(signatures).encode("ascii"),
         b"tlc_embedding_settings": json.dumps(asdict(settings), allow_nan=False).encode("utf-8"),
     }
-    if reuse_existing and _reusable(encoder_path, full_output, training_output, cache_metadata):
+    if config.REUSE_EMBEDDING and _reusable(encoder_path, full_output, training_output, cache_metadata):
         print_status(f"Reusing encoder and embeddings in {output_dir}")
         return full_output, training_output
 
