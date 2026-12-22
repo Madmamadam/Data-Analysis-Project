@@ -2,3 +2,4 @@ raw_data/
 temp_file/
 __pycache__/
 AGENT_CRITICS.md
+.obsidian/
