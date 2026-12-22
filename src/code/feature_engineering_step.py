@@ -5,6 +5,7 @@ the training split and the pickup and drop-off interval counts.
 """
 
 from collections import Counter
+from collections.abc import Iterator
 from contextlib import ExitStack
 from hashlib import sha256
 from pathlib import Path
@@ -193,6 +194,68 @@ def _feature_arrays(
     return features
 
 
+def _locations_are_current(
+    schema: pa.Schema, cached: dict[bytes, bytes], lookup_signature: bytes, shares_signature: bytes | None
+) -> bool:
+    return (
+        cached.get(FEATURES_METADATA) == FEATURES_VERSION
+        and cached.get(ZONE_LOOKUP_METADATA) == lookup_signature
+        and shares_signature is not None
+        and cached.get(ZONE_SHARES_FILE_METADATA) == shares_signature
+        and all(field in schema for field in LOCATION_FIELDS)
+        and not set(LOCATION_IDS).intersection(schema.names)
+    )
+
+
+def _feature_outputs_are_current(
+    schema: pa.Schema, cached: dict[bytes, bytes], interval_path: Path, training_path: Path
+) -> bool:
+    return (
+        interval_path.is_file()
+        and cached.get(INTERVAL_FILE_METADATA) == io_part.file_signature(interval_path)
+        and training_path.is_file()
+        and cached.get(TRAINING_FILE_METADATA) == io_part.file_signature(training_path)
+        and all(field in schema for field in FEATURE_FIELDS)
+    )
+
+
+def _validation_metadata(validation_start: int | None) -> dict[bytes, bytes]:
+    if validation_start is None:
+        return {}
+    year, month = divmod(validation_start - 1, 12)
+    return {VALIDATION_START_METADATA: f"{year:04d}-{month + 1:02d}".encode("ascii")}
+
+
+def _augmented_batches(
+    source: pq.ParquetFile,
+    merged: pq.ParquetFile,
+    output_schema: pa.Schema,
+    original_names: list[str],
+    intervals: pa.Table,
+    zones: pa.RecordBatch,
+    current_locations: bool,
+) -> Iterator[tuple[pa.RecordBatch, pa.RecordBatch]]:
+    """Yield each augmented batch with its matching raw timestamps."""
+    first_second = intervals[INTERVAL_START][0].value // 1000 if intervals.num_rows else 0
+    counts = [intervals[name].to_numpy() for name in EVENT_COUNTS.values()]
+    location_names = [field.name for field in LOCATION_FIELDS]
+    location_inputs = (
+        location_names if current_locations else [name for name in LOCATION_IDS if name in source.schema_arrow.names]
+    )
+    for batch, raw in _paired_batches(
+        source, merged, original_names + location_inputs, [REQUEST_TIMESTAMP, PICKUP_TIMESTAMP]
+    ):
+        request = raw_timestamps(raw, REQUEST_TIMESTAMP)
+        features = _feature_arrays(request, first_second, counts)
+        if current_locations:
+            locations = batch.select(location_names).columns
+        else:
+            locations = _location_arrays(batch, zones)
+        original = batch.select(original_names)
+        augmented = pa.RecordBatch.from_arrays([*original.columns, *locations, *features], schema=output_schema)
+        yield augmented, raw
+
+
 def add_features(
     working_path: Path = config.WORKING_PARQUET,
     interval_path: Path | None = None,
@@ -229,23 +292,13 @@ def add_features(
             cached.get(STANDARDIZED_METADATA) != STANDARDIZATION_VERSION
             or cached.get(MERGED_INPUT_METADATA) != merged_signature
         )
-        current_locations = (
-            not stale_standardization
-            and cached.get(FEATURES_METADATA) == FEATURES_VERSION
-            and cached.get(ZONE_LOOKUP_METADATA) == lookup_signature
-            and shares_signature is not None
-            and cached.get(ZONE_SHARES_FILE_METADATA) == shares_signature
-            and all(field in source_schema for field in LOCATION_FIELDS)
-            and not set(LOCATION_IDS).intersection(source_schema.names)
+        current_locations = not stale_standardization and _locations_are_current(
+            source_schema, cached, lookup_signature, shares_signature
         )
         if (
             reuse_existing
             and current_locations
-            and interval_path.is_file()
-            and cached.get(INTERVAL_FILE_METADATA) == io_part.file_signature(interval_path)
-            and training_path.is_file()
-            and cached.get(TRAINING_FILE_METADATA) == io_part.file_signature(training_path)
-            and all(field in source_schema for field in FEATURE_FIELDS)
+            and _feature_outputs_are_current(source_schema, cached, interval_path, training_path)
         ):
             print_status(f"Reusing engineered features and training data: {working_path}")
             return working_path
@@ -265,21 +318,12 @@ def add_features(
             raise RuntimeError("The working Parquet and raw merge changed out of sync. Run the pipeline again.")
 
         intervals, validation_start = _build_interval_table(merged)
-        first_second = intervals[INTERVAL_START][0].value // 1000 if intervals.num_rows else 0
-        counts = [intervals[name].to_numpy() for name in EVENT_COUNTS.values()]
-        location_names = [field.name for field in LOCATION_FIELDS]
-        replaced_names = {*LOCATION_IDS, *location_names, *(field.name for field in FEATURE_FIELDS)}
+        replaced_names = {*LOCATION_IDS, *(field.name for field in LOCATION_FIELDS + FEATURE_FIELDS)}
         original_fields = [field for field in source_schema if field.name not in replaced_names]
         original_names = [field.name for field in original_fields]
-        location_inputs = (
-            location_names if current_locations else [name for name in LOCATION_IDS if name in source_schema.names]
-        )
         output_schema = pa.schema([*original_fields, *LOCATION_FIELDS, *FEATURE_FIELDS], metadata=source_schema.metadata)
 
-        split_metadata = {}
-        if validation_start is not None:
-            year, month = divmod(validation_start - 1, 12)
-            split_metadata[VALIDATION_START_METADATA] = f"{year:04d}-{month + 1:02d}".encode("ascii")
+        split_metadata = _validation_metadata(validation_start)
         training_schema = output_schema.with_metadata(split_metadata)
         training_count = 0
         with io_part.write_parquet(working_path, output_schema) as writer:
@@ -291,14 +335,9 @@ def add_features(
                     zones = _attach_zone_shares(zones, staged_csv)
                 training_writer = artifacts.enter_context(io_part.write_parquet(training_path, training_schema))
                 interval_writer = artifacts.enter_context(io_part.write_parquet(interval_path, intervals.schema))
-                for batch, raw in _paired_batches(
-                    source, merged, original_names + location_inputs, [REQUEST_TIMESTAMP, PICKUP_TIMESTAMP]
+                for augmented, raw in _augmented_batches(
+                    source, merged, output_schema, original_names, intervals, zones, current_locations
                 ):
-                    request = raw_timestamps(raw, REQUEST_TIMESTAMP)
-                    features = _feature_arrays(request, first_second, counts)
-                    locations = batch.select(location_names).columns if current_locations else _location_arrays(batch, zones)
-                    original = batch.select(original_names)
-                    augmented = pa.RecordBatch.from_arrays([*original.columns, *locations, *features], schema=output_schema)
                     writer.write_batch(augmented)
                     if validation_start is not None:
                         training = augmented.filter(_before_validation(raw_timestamps(raw, PICKUP_TIMESTAMP), validation_start))
